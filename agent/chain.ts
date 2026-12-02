@@ -25,7 +25,9 @@ type Tx = { address: `0x${string}`; abi: readonly unknown[]; functionName: strin
 export async function send(account: PrivateKeyAccount, tx: Tx): Promise<unknown> {
   const wallet = createWalletClient({ account, chain: unichainSepolia, transport: http() });
   // web/lib's client and this package's wallet client come from two copies of the same viem version
-  const { request, result } = await client.simulateContract({ ...tx, account } as never);
+  // the public RPC is load-balanced: a node a block behind can miss the approve we just waited for, so retry
+  const simulate = () => client.simulateContract({ ...tx, account } as never);
+  const { request, result } = await simulate().catch(() => new Promise((r) => setTimeout(r, 3000)).then(simulate));
   const hash = await wallet.writeContract(request as never);
   const receipt = await client.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") throw new Error(`${tx.functionName} reverted on chain: ${EXPLORER}/tx/${hash}`);
