@@ -16,6 +16,7 @@
 import { parseUnits } from "viem";
 import { client, HOOK, hookAbi, tokenAbi, TUSDC, TWETH, vaultAbi, VAULTS, WETH_IS_TOKEN0 } from "../web/lib/chain.ts";
 import { presets } from "../web/lib/precheck.ts";
+import type { EpochRecord } from "../web/lib/read.ts";
 import { DEMO_FEED, demoFeedAbi, faucet, queueAndExecute, realign, send, state, vault, type Vault } from "./chain.ts";
 import { unlock } from "./keys.ts";
 
@@ -107,9 +108,8 @@ async function close() {
       console.log(`${v.label}: nothing to close yet.`);
       continue;
     }
-    await send(await deployer(), { address: v.address, abi: vaultAbi, functionName: "closeEpoch", args: [] });
-    const { d } = await state(v);
-    const r = d.records.at(-1)!;
+    // the simulated return is the record itself: no re-read, so a lagging RPC node can't hide it
+    const r = (await send(await deployer(), { address: v.address, abi: vaultAbi, functionName: "closeEpoch", args: [] })) as EpochRecord;
     console.log(`${v.label}: epoch ${r.epoch} vs hold ${(Number(r.ratio) / 1e18).toFixed(4)}, index ${(Number(r.index) / 1e18).toFixed(4)}${r.breached ? ", BREACH" : ""}`);
   }
 }
@@ -133,9 +133,8 @@ async function breach() {
   }
   console.log();
   const bondBefore = d.postedBond;
-  await send(dep, { address: v.address, abi: vaultAbi, functionName: "closeEpoch", args: [] });
+  const r = (await send(dep, { address: v.address, abi: vaultAbi, functionName: "closeEpoch", args: [] })) as EpochRecord;
   ({ d } = await state(v));
-  const r = d.records.at(-1)!;
   console.log(`Epoch ${r.epoch}: vs hold ${(Number(r.ratio) / 1e18).toFixed(4)}, index ${(Number(r.index) / 1e18).toFixed(4)}, breached: ${r.breached}`);
   console.log(`Bond ${bondBefore} -> ${d.postedBond} shares, safe mode: ${d.safeMode}`);
   const mine = await sharesOf(v, dep.address);
