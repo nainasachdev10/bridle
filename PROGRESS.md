@@ -30,6 +30,8 @@ Acceptance (CLAUDE.md phase 4): agent script, demo script with 3 curators (Stead
 ## Deployment (Unichain Sepolia, chain 1301)
 Kept across milestones. Deployed Nov 23 by the user (`contracts/script/deploy-unichain-sepolia.sh`, keystore account), block 68579557; record in `contracts/broadcast/Deploy.s.sol/1301/run-latest.json`. Source verification: `contracts/script/verify-unichain-sepolia.sh` (all seven contracts verified on Blockscout: BridleHook, tWETH, tUSDC, DemoFeed and the three vaults).
 
+Web: https://bridle-uhi.vercel.app (hosted by the user on Vercel, Root Directory `web`, static export; reads the chain directly, no env vars).
+
 Deployed on Unichain Sepolia (1301), checked on chain after the broadcast (code size, curator, symbol, pool initialized):
 
 | Contract | Address |
