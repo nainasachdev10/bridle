@@ -9,7 +9,6 @@
     "test": "tsx --test agent.test.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.13.0",
     "viem": "2.57.17"
   },
   "devDependencies": {

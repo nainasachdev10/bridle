@@ -3,16 +3,17 @@
  * answer is signed (EIP-712, keystore bridle-agent) and queued. Also does the vault's chores: closes a finished
  * epoch and moves the pool back to the oracle price when it drifts out of the band.
  *   npm run agent            one round
+ *   npm run agent -- --rounds 8  8 rounds, one per epoch, then stop (also closes the other vaults' epochs)
  *   npm run agent -- --loop  one round per epoch until Ctrl-C
  */
-import Anthropic from "@anthropic-ai/sdk";
-import { vaultAbi, WETH_IS_TOKEN0 } from "../web/lib/chain.ts";
+import { execFileSync } from "node:child_process";
+import { vaultAbi, VAULTS, WETH_IS_TOKEN0 } from "../web/lib/chain.ts";
 import { gate } from "./gate.ts";
 import { queueAndExecute, realign, send, state, vault } from "./chain.ts";
 import { unlock } from "./keys.ts";
 
 const AGENT = vault("Agent");
-const MODEL = "claude-opus-5-5";
+const MODEL = "opus"; // Claude Code alias for the latest Opus
 const usdAt = (tick: number) => Math.round(WETH_IS_TOKEN0 ? 1.0001 ** tick * 1e12 : 1e12 / 1.0001 ** tick);
 
 const SYSTEM = `You are the curator of a Uniswap v4 liquidity vault (tWETH/tUSDC). Each epoch your positions are scored
@@ -47,24 +48,35 @@ const SCHEMA = {
   },
 };
 
-async function ask(facts: object): Promise<string> {
-  const res = await new Anthropic().beta.messages.create({
-    model: MODEL,
-    max_tokens: 16000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default", // a refused request is retried on a fallback model inside the same call
-    output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
-    system: SYSTEM,
-    messages: [{ role: "user", content: JSON.stringify(facts, null, 2) }],
-  });
-  if (res.stop_reason === "refusal") throw new Error("Claude declined to answer.");
-  return res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+/** One headless Claude Code call (`claude -p`): runs on the user's Claude login, no API key. No tools, no plugins,
+ * no MCP servers, only our system prompt; the answer is forced into SCHEMA. */
+function ask(facts: object): string {
+  const out = execFileSync(
+    "claude",
+    ["-p", "--model", MODEL, "--system-prompt", SYSTEM, "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+      "--disable-slash-commands", "--output-format", "json", "--json-schema", JSON.stringify(SCHEMA)],
+    { input: JSON.stringify(facts, null, 2), encoding: "utf8", timeout: 300_000 },
+  );
+  const res = JSON.parse(out);
+  if (res.is_error) throw new Error(`Claude: ${res.result}`);
+  return JSON.stringify(res.structured_output);
 }
 
 const log = (s: string) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${s}`);
 
+/** closeEpoch is permissionless: score the other vaults' finished epochs too, so one command builds every track record. */
+async function closeOthers(curator: Awaited<ReturnType<typeof unlock>>) {
+  for (const v of VAULTS.filter((v) => v.address !== AGENT.address)) {
+    if (!(await state(v)).closable) continue;
+    await send(curator, { address: v.address, abi: vaultAbi, functionName: "closeEpoch", args: [] })
+      .then(() => log(`${v.label}: epoch closed.`))
+      .catch((e) => log(`${v.label}: could not close (${e instanceof Error ? e.message.split("\n")[0] : e}).`));
+  }
+}
+
 async function round() {
   const curator = await unlock("bridle-agent");
+  await closeOthers(curator);
   let { d, live, nonce, closable } = await state(AGENT);
   if (d.safeMode) return log("Safe mode: the vault has stopped, so the agent does nothing.");
   if (closable) {
@@ -96,17 +108,19 @@ async function round() {
     lastEpochs: d.records.slice(-5).map((r) => ({ vsHold: Number(r.ratio) / 1e18, index: Number(r.index) / 1e18 })),
   };
   log(`Asking ${MODEL} (oracle $${facts.oracle.usdPerEth}, ${live.current.length} live ranges)…`);
-  const decision = gate(await ask(facts), m, live);
+  const decision = gate(ask(facts), m, live);
   log(decision.why);
   if (!decision.act) return;
   await queueAndExecute(curator, d, nonce, decision.ranges);
   log(`Moved to ${decision.ranges.map((r) => `$${usdAt(r.tickLower)}–$${usdAt(r.tickUpper)} (${r.weightBps / 100}%)`).join(", ")}.`);
 }
 
-const loop = process.argv.includes("--loop");
+const arg = process.argv.indexOf("--rounds");
+const rounds = process.argv.includes("--loop") ? Infinity : arg > 0 ? Number(process.argv[arg + 1]) : 1;
 const EPOCH_MS = 5 * 60_000; // the testnet mandates use 5-minute epochs (Deploy.s.sol)
-do {
+for (let i = 1; i <= rounds; i++) {
+  if (rounds > 1) log(`Round ${i}${rounds === Infinity ? "" : ` of ${rounds}`}`);
   await round().catch((e) => log(e instanceof Error ? e.message : String(e)));
-  if (loop) await new Promise((r) => setTimeout(r, EPOCH_MS));
-} while (loop);
+  if (i < rounds) await new Promise((r) => setTimeout(r, EPOCH_MS));
+}
 process.exit(0);
