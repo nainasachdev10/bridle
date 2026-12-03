@@ -97,7 +97,9 @@ export const lastTx = () => last;
 export async function send<const abi extends Abi, fn extends ContractFunctionName<abi, "nonpayable">>(tx: Write<abi, fn>) {
   const w = await walletClient();
   // viem's generics don't survive the spread; the shape is checked by Write above
-  const { request, result } = await client.simulateContract({ ...tx, account: state.account! } as never);
+  // the public RPC is load-balanced: a node a block behind can miss the approve we just waited for, so retry once
+  const sim = () => client.simulateContract({ ...tx, account: state.account! } as never);
+  const { request, result } = await sim().catch(() => new Promise((r) => setTimeout(r, 3000)).then(sim));
   const hash = await w.writeContract(request);
   last = hash;
   const receipt = await client.waitForTransactionReceipt({ hash });
