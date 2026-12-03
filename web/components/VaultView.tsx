@@ -63,7 +63,7 @@ export function VaultView({ address }: { address: `0x${string}` }) {
       </div>
 
       <div className="hero hero-vault">
-        <div className="hero-copy" style={{ paddingTop: "var(--s7)" }}>
+        <div className="hero-copy">
           <span className="label">Vault · priced by {meta.feed}</span>
           <h1 className="display">{meta.label}</h1>
           <p className="lede">{meta.blurb}</p>
@@ -227,19 +227,15 @@ export function VaultView({ address }: { address: `0x${string}` }) {
               <h2 className="display">The rules this curator signed</h2>
               <p className="lede">The hook checks every move against these terms. The curator can't break them, only propose new ones with notice.</p>
             </div>
-            <table>
-              <tbody>
-                {TERMS.map((t) => (
-                  <tr key={t.key}>
-                    <td>
-                      <strong>{t.label}</strong>
-                      <span className="sub">{t.hint}</span>
-                    </td>
-                    <td className="num" style={{ fontSize: 17 }}>{t.fmt(d.mandate[t.key])}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="terms">
+              {TERMS.map((t) => (
+                <div key={t.key} className="term">
+                  <span className="label">{t.label}</span>
+                  <b>{t.fmt(d.mandate[t.key])}</b>
+                  <span>{t.hint}</span>
+                </div>
+              ))}
+            </div>
           </section>
 
           <section className="section" id="curator">
