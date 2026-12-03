@@ -12,7 +12,7 @@ export function Connect() {
 
   if (!account)
     return (
-      <button className="btn btn-sm" onClick={run(connect)} title={error ?? undefined}>
+      <button className="btn btn-line btn-sm" onClick={run(connect)} title={error ?? undefined}>
         {error?.startsWith("No browser wallet") ? "No wallet found" : "Connect wallet"}
       </button>
     );
