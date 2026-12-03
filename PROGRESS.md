@@ -14,24 +14,23 @@ Source of truth for status. Read at the start of every session. Workflow: see CL
 | 3c Unichain Sepolia deploy script + fork test | Dec 1 | feat/phase-3c-deploy | done, merged (PR #8) |
 | 3d Reactive watcher (cut order #4; needs Lasna REACT) | Dec 1 | feat/phase-3d-reactive | not started |
 | 4a Web, read-only: leaderboard + vault page | Dec 2 | feat/phase-4a-web | done, merged (PR #9) |
-| 4b Web, wallet: faucet, deposit/withdraw, curator console + live pre-check | Dec 2 | feat/phase-4b-wallet | in progress |
-| 4c Agent, demo script, README | Dec 3 | feat/phase-4c-ship | not started |
+| 4b Web, wallet: faucet, deposit/withdraw, curator console + live pre-check | Dec 2 | feat/phase-4b-wallet | done, merged (PR #10); wallet test pending (user) |
+| 4c Agent, demo script, README | Dec 3 | feat/phase-4c-ship | in progress |
 
-## Current milestone: 4b Web, wallet actions
-Acceptance (CLAUDE.md phase 4, split): curator console with live pre-check; depositors can get test tokens, deposit and withdraw from the vault page. Then the first real activity on testnet.
+## Current milestone: 4c Agent, demo script, README
+Acceptance (CLAUDE.md phase 4): agent script, demo script with 3 curators (Steady, Agent, Reckless), README (integrations with file:line, invariants + runs, coverage, gas). Carried over from 4b: the user's wallet test of the web actions (unchecked line at the end).
 
-- [x] Wallet: injected wallet (EIP-1193) through viem only, switch/add Unichain Sepolia; connect button in the header
-- [x] Faucet: mint tWETH + tUSDC (open mint on the test tokens)
-- [x] Deposit: one amount in, the other at the pool price; exact approvals; simulate first to show shares and amounts, minShares = 99% of the simulation
-- [x] Withdraw: shares in, simulate for amounts, mins = 99%; works in any state (no band/oracle needed)
-- [x] Curator console (shown to the curator only): lockBond; edit ranges; live pre-check (TS port of checkRanges + turnover vs current positions + band, staleness, cooldown) with a plain reason per failure; sign EIP-712 intent, simulate queueIntent on chain, send
-- [x] Permissionless buttons: execute the queued intent, close the epoch, move the pool back to the oracle price (Uniswap's PoolSwapTest 0x9140a78c1a137c7ff1c151ec8231272af78a99a4, `manager()` = our PoolManager)
-- [x] One runnable self-check for the pre-check port (node --test)
-- [x] tsc + `npm test` (4 pass) + build pass; vault page in the browser: live pre-check flips the right check per broken term, presets in mandate, no overflow at 375 px
-- [ ] Real path with a wallet (user): faucet, realign pool, deposit, lockBond, sign + queue, execute, close epoch, withdraw
+- [x] agent/: one TS package. `sign.ts` (EIP-712 intent, shared), `agent.ts` (read vault state, ask Claude for ranges as JSON, run web/lib/precheck.ts, sign + queueIntent only if every check passes, otherwise log why and skip), `demo.ts` (scenes below). viem only; Claude through the `claude` CLI. Keys from the user's Foundry keystores, decrypted in memory after a password prompt.
+- [x] Demo scenes (each one command, idempotent; `npm run demo <scene>`, `status` needs no keys): refresh DemoFeed; realign each pool to its oracle price; seed deposits; curators lock bond; Steady + Reckless queue and execute a move; close epochs; Agent runs one agent round; breach on Reckless (DemoFeed drop, close epoch, safe mode, depositor still withdraws).
+- [x] Self-checks (`npm test`, 4 pass): the gate acts on a valid answer and never on a mandate break, bad JSON or a wrong shape; keeping current ranges sends nothing; keystore decryption gives the right address (throwaway `cast wallet new` key) and refuses a wrong password. Signing checked on chain: viem's intent hash equals the hook's `hashIntent` for the same intent
+- [ ] Run the scenes on Unichain Sepolia (user runs them; I read results on chain) so the web shows positions, chart and track record
+- [x] README: what/why, ERC-8192 prior art + what Bridle adds, architecture, integrations with file:line (Uniswap v4, Chainlink, Claude agent; Reactive only if built), deployed addresses, invariants + runs, coverage (99.44% lines, `--ir-minimum`), gas, limits (Known issues), how to run, credits
+- [ ] Carried from 4b: real path with a wallet (user): faucet, realign pool, deposit, lockBond, sign + queue, execute, close epoch, withdraw
 
 ## Deployment (Unichain Sepolia, chain 1301)
 Kept across milestones. Deployed Nov 23 by the user (`contracts/script/deploy-unichain-sepolia.sh`, keystore account), block 68579557; record in `contracts/broadcast/Deploy.s.sol/1301/run-latest.json`. Source verification: `contracts/script/verify-unichain-sepolia.sh` (all seven contracts verified on Blockscout: BridleHook, tWETH, tUSDC, DemoFeed and the three vaults).
+
+Web: https://bridle-uhi.vercel.app (hosted by the user on Vercel, Root Directory `web`, static export; reads the chain directly, no env vars).
 
 Deployed on Unichain Sepolia (1301), checked on chain after the broadcast (code size, curator, symbol, pool initialized):
 
@@ -116,6 +115,10 @@ Verified on chain 1301 (Nov 23):
 - 4b: no wagmi. The wallet is viem's `custom(window.ethereum)` transport plus a tiny store (connect, switch/add chain, account changes): it saves two dependencies (wagmi + react-query) for about 60 lines. The pre-check is a TS port of MandateLib for instant feedback while editing; before signing, the queueIntent call is simulated on chain, which is the authoritative check. Not in the UI (curators can use cast): proposeAmendment, requestUnbond/completeUnbond.
 - 4b: testnet pools drift out of the 1% band because nobody trades them (Steady: pool $1,724 vs oracle $1,767 on Nov 23), which pauses deposits and moves. Anyone can press "Move pool to the oracle price": a swap through Uniswap's PoolSwapTest with the oracle price as the limit. With no liquidity in range it costs nothing (simulated with cast: delta 0); with liquidity it spends the caller's test tokens like any arbitrage.
 - 4b: range inputs are uncontrolled text (a controlled number input turned a typed "-" into 0, found in the browser).
+- 4c: curator keys stay in the user's Foundry keystores (bridle-steady, bridle-agent, bridle-reckless; same habit as bridle-deployer). agent/ decrypts them in memory with Node's built-in scrypt + aes-128-ctr (MAC checked with viem's keccak256) after a hidden password prompt; no key in env vars, shell history or the repo, and no new dependency.
+- 4c: `npm run demo trade <vault> [shape]` shows the headline on chain: the curator only queues, and a trader's swap (gas 3M, above the wallet estimate) runs the move inside beforeSwap; if it doesn't, the scene says so and falls back to executeQueued. Round trips (sell tWETH to 1% below the oracle, buy back to the oracle) pay the ranges real swap fees, which testnet pools otherwise never earn.
+- 4c web pass: the vault page puts the depositor flow first (deposit card in the hero: connect → test tokens → deposit, your position in USD, withdraw); an out-of-band pool gets a one-click "move the pool to the Chainlink price" inside that card instead of a dead end; shares and ticks shown as USD and price ranges (NAV per share from the last close); explorer link after every transaction; sticky section bar; vault and leaderboard re-read every 20/30 s.
+- 4c: agent/ imports web/lib (chain, read, precheck) instead of copying it, so the console and the agent share the intent types, presets, band check, realign call and pre-check. The agent asks Opus through headless Claude Code (`claude -p`, the user's Claude login, no API key or credits; no tools, plugins or MCP; answer forced into a JSON schema) and its answer only runs through gate.ts: parse, shape, then every mandate check; an unchanged answer sends nothing. It also closes its vault's finished epochs and realigns its pool, so `npm run agent -- --loop` keeps the Agent vault alive alone.
 
 ## Known issues
 - SIZE BUDGET: BridleHook has 1.4 KB left. 2b must put epoch close / NAV / index / fee math in BridleVault + TrackRecord (as the CLAUDE.md layout already says) and keep only small hooks (views, safe-mode flag) in BridleHook. Making MandateLib an external library saves only ~0.4 KB.
@@ -135,4 +138,4 @@ Verified on chain 1301 (Nov 23):
 - Fixed in 2d: anyone could deploy a vault naming any curator. Now such a vault takes no intents until that curator posts a bond, and it costs the curator nothing.
 
 ## Next
-Milestone 4b, web wallet actions (branch `feat/phase-4b-wallet`): connect a wallet (injected) on Unichain Sepolia; tWETH/tUSDC faucet; deposit (with amount maxes + minShares) and withdraw (amount mins) on the vault page; curator console: pick ranges, live pre-check against the mandate (TS port of checkRanges + turnover vs current positions + band/staleness/cooldown), sign the EIP-712 intent and queue it; lockBond. Then run the first real activity on testnet so the chart, positions and track record have data.
+Milestone 4c (branch `feat/phase-4c-ship`): agent, demo scenes, README; see the checklist above. Then 3d Reactive watcher only if time allows (cut order #4).

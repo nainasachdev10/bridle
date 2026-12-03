@@ -2,11 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { VAULTS, EXPLORER } from "@/lib/chain";
-import { bps, minutes, shares, short, usd, vsHold } from "@/lib/format";
-import { readDetail, type Mandate, type VaultDetail } from "@/lib/read";
+import { VAULTS, EXPLORER, WETH_IS_TOKEN0 } from "@/lib/chain";
+import { bps, minutes, sharesUsd, short, usd, usdShort, vsHold } from "@/lib/format";
+import { inBand, readDetail, type Mandate, type VaultDetail } from "@/lib/read";
 import { Act } from "./Act";
-import { HeroArt } from "./Art";
 import { Console } from "./Console";
 import { LineChart } from "./LineChart";
 import { Answer, Stat, status, StatusChip } from "./ui";
@@ -25,6 +24,13 @@ const TERMS: { key: keyof Mandate; label: string; fmt: (v: number) => string; hi
   { key: "maxIdleEpochs", label: "Idle limit", fmt: (v) => `${v} epochs`, hint: "A curator who does nothing for this long is treated as gone, and the vault stops safely." },
 ];
 
+const SECTIONS = [
+  ["overview", "Overview"], ["performance", "Performance"], ["positions", "Positions"], ["rules", "Rules"], ["curator", "Curator console"], ["history", "History"],
+] as const;
+
+/** USD per ETH at a tick (tWETH 18 decimals, tUSDC 6). */
+const usdAt = (tick: number) => (WETH_IS_TOKEN0 ? 1.0001 ** tick * 1e12 : 1e12 / 1.0001 ** tick);
+
 export function VaultView({ address }: { address: `0x${string}` }) {
   const meta = VAULTS.find((v) => v.address === address)!;
   const [d, setD] = useState<VaultDetail | null>(null);
@@ -32,17 +38,18 @@ export function VaultView({ address }: { address: `0x${string}` }) {
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
 
   const load = useCallback(
-    () => readDetail(address).then(setD).catch((e) => setError(String(e?.shortMessage ?? e))),
+    () => readDetail(address).then((x) => (setD(x), setError(null))).catch((e) => setError(String(e?.shortMessage ?? e))),
     [address],
   );
   useEffect(() => {
     load();
     const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
-    return () => clearInterval(t);
+    const r = setInterval(() => document.visibilityState === "visible" && load(), 20_000); // epochs close every 5 min
+    return () => (clearInterval(t), clearInterval(r));
   }, [load]);
 
   const breach = d ? d.records.findIndex((r) => r.breached) : -1;
-  const bandOk = d !== null && d.oracleUsd !== null && Math.abs(d.poolUsd / d.oracleUsd - 1) * 10_000 <= d.mandate.oracleBandBps;
+  const bandOk = d !== null && inBand(d);
   const changed = d?.pending ? TERMS.filter((t) => d.pending![t.key] !== d.mandate[t.key]) : [];
   // one share vs holding, both starting at 1.0; the hold line is NAV / index (the index compounds NAV/hold)
   const base = d && d.records.length > 0 ? Number(d.records[0].holdPerShare) : 1;
@@ -71,10 +78,14 @@ export function VaultView({ address }: { address: `0x${string}` }) {
             )}
           </div>
         </div>
-        <div className="hero-art">
-          <HeroArt count={d ? String(d.recordCount) : "…"} caption="epochs scored" />
+        <div className="hero-act" id="act">
+          {d ? <Act vault={address} d={d} fee={meta.fee} tickSpacing={meta.tickSpacing} onDone={load} /> : <div className="card act"><span className="label">Reading the vault…</span></div>}
         </div>
       </div>
+
+      <nav className="subnav" aria-label="On this page">
+        {SECTIONS.filter(([id]) => id !== "history" || (d?.records.length ?? 0) > 0).map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
+      </nav>
 
       {error && <p className="empty">Couldn't reach Unichain Sepolia right now ({error}). Refresh to try again.</p>}
 
@@ -105,7 +116,7 @@ export function VaultView({ address }: { address: `0x${string}` }) {
             </div>
           )}
 
-          <section className="section" style={{ paddingTop: "var(--s8)" }}>
+          <section className="section" id="overview" style={{ paddingTop: "var(--s7)" }}>
             <div className="answers">
               <Answer
                 q="Is it beating holding?"
@@ -134,27 +145,7 @@ export function VaultView({ address }: { address: `0x${string}` }) {
             </p>
           </section>
 
-          <section className="section" id="act">
-            <div className="section-head">
-              <h2 className="display">Deposit, or take your share back</h2>
-              <p className="lede">Test tokens are free. Deposits need a fresh oracle and the pool near it; withdrawals never wait for anything.</p>
-            </div>
-            <Act
-              vault={address}
-              d={d}
-              canDeposit={!d.safeMode && d.oracleUsd !== null && bandOk}
-              why={
-                d.safeMode
-                  ? "This vault has stopped, so it takes no new deposits. Withdrawals still work."
-                  : d.oracleUsd === null
-                    ? "Deposits are paused: the price feed is stale. Withdrawals still work."
-                    : "Deposits are paused: the pool price drifted outside the band around the oracle. Anyone can move it back in the curator console below. Withdrawals still work."
-              }
-              onDone={load}
-            />
-          </section>
-
-          <section className="section">
+          <section className="section" id="performance">
             <div className="section-head">
               <h2 className="display">One share, read as one line</h2>
               <p className="lede">What one share of this vault is worth, against what the same tokens would be worth if simply held. Both are valued at the oracle price.</p>
@@ -177,13 +168,13 @@ export function VaultView({ address }: { address: `0x${string}` }) {
               <div className="stats">
                 <Stat num={d.recordCount === 0 ? "–" : vsHold(d.index)} text="score against holding, before fees" />
                 <Stat num={String(d.goodEpochs)} unit={`of ${d.recordCount}`} text="epochs that beat holding" />
-                <Stat num={shares(d.postedBond)} unit="shares" text={`curator's bond at stake (minimum ${shares(d.minBond)})`} />
-                <Stat num={shares(d.totalSupply)} unit="shares" text={`deposited, of a ${shares(d.capacity)} capacity`} />
+                <Stat num={usdShort(sharesUsd(d.postedBond, d.records))} text="curator's own money at stake as bond, burned on a breach" />
+                <Stat num={usdShort(sharesUsd(d.totalSupply, d.records))} text={`deposited, of a ${usdShort(sharesUsd(d.capacity, d.records))} cap that grows with each epoch that beats holding`} />
               </div>
             </div>
           </section>
 
-          <section className="section">
+          <section className="section" id="positions">
             <div className="section-head">
               <h2 className="display">Where the liquidity sits</h2>
               <p className="lede">The ranges the curator has placed right now, and the two prices every move is checked against.</p>
@@ -194,15 +185,22 @@ export function VaultView({ address }: { address: `0x${string}` }) {
                   <p className="empty">No positions: all capital is sitting idle in the vault.</p>
                 ) : (
                   <table>
-                    <thead><tr><th>Range, in ticks</th><th className="num">Weight</th><th className="num">Liquidity</th></tr></thead>
+                    <thead><tr><th>Price range, USD per ETH</th><th className="num">Weight</th><th>Earning fees?</th></tr></thead>
                     <tbody>
-                      {d.positions.map((p) => (
-                        <tr key={`${p.tickLower}:${p.tickUpper}`}>
-                          <td className="mono">{p.tickLower} → {p.tickUpper}</td>
-                          <td className="num">{bps(p.weightBps)}</td>
-                          <td className="num">{shares(p.liquidity)}</td>
-                        </tr>
-                      ))}
+                      {d.positions.map((p) => {
+                        const [lo, hi] = [usdAt(p.tickLower), usdAt(p.tickUpper)].sort((a, b) => a - b);
+                        const live = d.poolUsd >= lo && d.poolUsd < hi;
+                        return (
+                          <tr key={`${p.tickLower}:${p.tickUpper}`}>
+                            <td>
+                              <strong className="mono">{usd(Math.round(lo))} – {usd(Math.round(hi))}</strong>
+                              <span className="sub mono">ticks {p.tickLower} → {p.tickUpper}</span>
+                            </td>
+                            <td className="num">{bps(p.weightBps)}</td>
+                            <td>{live ? <span className="chip chip-live">In range</span> : <span className="chip chip-paused">Waiting</span>}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}
@@ -244,7 +242,7 @@ export function VaultView({ address }: { address: `0x${string}` }) {
             </table>
           </section>
 
-          <section className="section" id="console">
+          <section className="section" id="curator">
             <div className="section-head">
               <h2 className="display">Curator console</h2>
               <p className="lede">Try any ranges and watch every rule check live against this mandate. Only the curator can sign the move; anyone can run it or score the epoch.</p>
@@ -253,7 +251,7 @@ export function VaultView({ address }: { address: `0x${string}` }) {
           </section>
 
           {d.records.length > 0 && (
-            <section className="section">
+            <section className="section" id="history">
               <div className="section-head">
                 <h2 className="display">Track record</h2>
                 <p className="lede">Every closed epoch, newest first, exactly as the contract recorded it.</p>
@@ -261,15 +259,16 @@ export function VaultView({ address }: { address: `0x${string}` }) {
               <div className="scroll">
                 <table>
                   <thead>
-                    <tr><th>Epoch</th><th className="num">That epoch</th><th className="num">Score so far</th><th className="num">Fee shares</th><th className="num">Turnover</th><th></th></tr>
+                    <tr><th>Epoch</th><th>Closed</th><th className="num">That epoch</th><th className="num">Score so far</th><th className="num">Curator fee</th><th className="num">Turnover</th><th></th></tr>
                   </thead>
                   <tbody>
                     {[...d.records].reverse().map((r) => (
                       <tr key={String(r.epoch)}>
                         <td className="mono">{String(r.epoch).padStart(3, "0")}</td>
+                        <td className="small">{new Date(Number(r.closedAt) * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td>
                         <td className={`num ${r.ratio >= 10n ** 18n ? "up" : "down"}`}>{vsHold(r.ratio)}</td>
                         <td className="num">{vsHold(r.index)}</td>
-                        <td className="num">{shares(r.feeShares)}</td>
+                        <td className="num">{r.feeShares === 0n ? "–" : `$${(Number((r.feeShares * r.navPerShare) / 10n ** 18n) / 1e6).toFixed(4)}`}</td>
                         <td className="num">{bps(r.turnoverBps)}</td>
                         <td>{r.breached && <span className="chip chip-breach">Breach</span>}</td>
                       </tr>

@@ -89,12 +89,17 @@ type Write<abi extends Abi, fn extends ContractFunctionName<abi, "nonpayable">> 
   args: ContractFunctionArgs<abi, "nonpayable", fn>;
 };
 
+let last: `0x${string}` | null = null;
+/** Hash of the most recent transaction this page sent, for an explorer link in the result message. */
+export const lastTx = () => last;
+
 /** Simulate first (so a revert shows its reason before the wallet opens), then send and wait for the receipt. */
 export async function send<const abi extends Abi, fn extends ContractFunctionName<abi, "nonpayable">>(tx: Write<abi, fn>) {
   const w = await walletClient();
   // viem's generics don't survive the spread; the shape is checked by Write above
   const { request, result } = await client.simulateContract({ ...tx, account: state.account! } as never);
   const hash = await w.writeContract(request);
+  last = hash;
   const receipt = await client.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") throw new Error("The transaction reverted on chain.");
   return result as unknown;

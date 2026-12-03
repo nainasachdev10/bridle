@@ -414,3 +414,24 @@ tbody tr.link:hover td:first-child strong { color: var(--cobalt); }
 @media (max-width: 640px) { .balances { grid-template-columns: 1fr 1fr; } .ranges { font-size: 13px; } }
 .ranges td.mono { white-space: nowrap; }
 .ranges td, .ranges th { padding-left: var(--s2); padding-right: var(--s2); }
+
+/* ---------------------------------------------------------------- vault page: action card in the hero, section bar */
+.hero-act { align-self: center; padding: var(--s7) 0; }
+.hero-act .act { max-width: none; box-shadow: 10px 10px 0 var(--ink); border: 1.5px solid var(--ink); }
+.act h3 { font-size: 30px; }
+.position { display: grid; gap: var(--s1); padding-bottom: var(--s4); border-bottom: 1px solid var(--ink-30); }
+.position strong { font-size: 44px; }
+.flow { margin: 0; padding: 0; list-style: none; counter-reset: f; display: grid; gap: var(--s3); }
+.flow li { counter-increment: f; display: grid; grid-template-columns: 28px 1fr; align-items: center; color: var(--muted); }
+.flow li::before { content: counter(f); width: 22px; height: 22px; display: grid; place-content: center; border: 1.5px solid var(--ink-50); border-radius: 50%; font: 500 12px var(--mono); }
+.flow li.now { color: var(--ink); font-weight: 600; }
+.flow li.now::before { background: var(--cobalt); border-color: var(--cobalt); color: #fff; }
+.subnav {
+  position: sticky; top: 0; z-index: 4; display: flex; gap: var(--s6); overflow-x: auto; white-space: nowrap;
+  margin-top: var(--s6); padding: var(--s4) 0; border-bottom: var(--rule); background: var(--paper);
+}
+.subnav a { text-decoration: none; font-weight: 600; font-size: 14px; color: var(--muted); }
+.subnav a:hover { color: var(--cobalt); }
+.section[id] { scroll-margin-top: 72px; }
+.note a { font-weight: 600; white-space: nowrap; }
+@media (max-width: 960px) { .hero-act { padding-top: 0; } .hero-act .act { box-shadow: none; } }
