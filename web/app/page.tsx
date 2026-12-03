@@ -7,7 +7,7 @@ import { Bars, BluePanel, HeroArt } from "@/components/Art";
 import { LineChart } from "@/components/LineChart";
 import { Stat, status, StatusChip } from "@/components/ui";
 import { VAULTS } from "@/lib/chain";
-import { short, vsHold } from "@/lib/format";
+import { sharesUsd, short, usdShort, vsHold } from "@/lib/format";
 import { indexSeries, readRecords, readSummary, type EpochRecord, type VaultSummary } from "@/lib/read";
 
 type Row = VaultSummary & Omit<(typeof VAULTS)[number], "address"> & { records: EpochRecord[] };
@@ -34,14 +34,17 @@ export default function Home() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
 
   useEffect(() => {
-    Promise.all(
+    const load = () => Promise.all(
       VAULTS.map(async (v) => {
         const s = await readSummary(v.address);
         return { ...v, ...s, records: await readRecords(v.address, s.recordCount) };
       }),
     )
       .then((r) => setRows(r.sort((a, b) => (b.index > a.index ? 1 : b.index < a.index ? -1 : 0))))
-      .catch((e) => setError(String(e?.shortMessage ?? e)));
+      .then(() => setError(null), (e) => setError(String(e?.shortMessage ?? e)));
+    load();
+    const t = setInterval(() => document.visibilityState === "visible" && load(), 30_000);
+    return () => clearInterval(t);
   }, []);
 
   const shown = useMemo(() => rows?.filter((r) => filter === "all" || status(r).text === filter) ?? [], [rows, filter]);
@@ -124,7 +127,7 @@ export default function Home() {
                 <thead>
                   <tr>
                     <th>Vault</th><th>Curator</th><th>Status</th><th className="num">Score vs holding</th>
-                    <th className="num">Epochs</th><th className="num">Beat holding</th>
+                    <th className="num">Deposits</th><th className="num">Epochs</th><th className="num">Beat holding</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -137,6 +140,7 @@ export default function Home() {
                       <td className="mono">{short(r.curator)}</td>
                       <td><StatusChip v={r} /></td>
                       <td className="num">{r.recordCount === 0 ? "not scored yet" : vsHold(r.index)}</td>
+                      <td className="num">{usdShort(sharesUsd(r.totalSupply, r.records))}</td>
                       <td className="num">{r.recordCount}</td>
                       <td className="num">{r.goodEpochs.toString()}</td>
                     </tr>

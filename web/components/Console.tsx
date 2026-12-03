@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { client, HOOK, hookAbi, INTENT_DOMAIN, INTENT_TYPES, routerAbi, SWAP_ROUTER, tokenAbi, vaultAbi, WETH_IS_TOKEN0 } from "@/lib/chain";
+import { client, EXPLORER, HOOK, hookAbi, INTENT_DOMAIN, INTENT_TYPES, vaultAbi, WETH_IS_TOKEN0 } from "@/lib/chain";
+import { realign as realign_ } from "@/lib/actions";
 import { shares, short, usd } from "@/lib/format";
 import { precheck, presets, tickAt, type Range } from "@/lib/precheck";
-import { realignCall, type VaultDetail } from "@/lib/read";
-import { reason, send, useWallet, walletClient } from "@/lib/wallet";
+import type { VaultDetail } from "@/lib/read";
+import { lastTx, reason, send, useWallet, walletClient } from "@/lib/wallet";
 
 type Chain = {
   nonce: bigint;
@@ -36,7 +37,7 @@ export function Console({ vault, d, fee, tickSpacing, bandOk, onDone }: {
   const [c, setC] = useState<Chain | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; tx?: string | null } | null>(null);
   const oracleTick = d.oracleSqrt === null ? null : tickAt(d.oracleSqrt);
   const options = useMemo(
     () => presets(oracleTick ?? 0, tickSpacing, d.mandate.maxOracleDistanceTicks, d.mandate.maxRanges),
@@ -93,7 +94,8 @@ export function Console({ vault, d, fee, tickSpacing, bandOk, onDone }: {
     setMsg(null);
     setBusy(label);
     try {
-      setMsg({ ok: true, text: await f() });
+      const text = await f();
+      setMsg({ ok: true, text, tx: lastTx() });
       await load();
       onDone();
     } catch (e) {
@@ -126,18 +128,7 @@ export function Console({ vault, d, fee, tickSpacing, bandOk, onDone }: {
     return "The queued move ran: the new ranges are live.";
   });
   const realign = run("Moving the pool…", async () => {
-    const { tokenIn, paying, args } = realignCall(d, fee, tickSpacing);
-    if (paying) {
-      const balance = await client.readContract({ address: tokenIn, abi: tokenAbi, functionName: "balanceOf", args: [account!] });
-      setBusy("Approving the swap…");
-      await send({ address: tokenIn, abi: tokenAbi, functionName: "approve", args: [SWAP_ROUTER, balance] });
-    }
-    setBusy("Moving the pool…");
-    await send({ address: SWAP_ROUTER, abi: routerAbi, functionName: "swap", args });
-    if (paying) {
-      setBusy("Clearing the approval…"); // leave no open allowance on the (unverified) test router
-      await send({ address: tokenIn, abi: tokenAbi, functionName: "approve", args: [SWAP_ROUTER, 0n] });
-    }
+    await realign_(account!, d, fee, tickSpacing, setBusy);
     return "The pool is back at the oracle price: deposits and moves can run again.";
   });
   const close = run("Closing epoch…", async () => {
@@ -237,7 +228,12 @@ export function Console({ vault, d, fee, tickSpacing, bandOk, onDone }: {
             {c === null ? "" : closable ? "The epoch is over: it can be scored now." : `This epoch can be scored in ${Math.max(0, c.epochEndsAt - now)} s${d.totalSupply === 0n ? ", once the vault holds deposits" : ""}.`}
           </p>
         </div>
-        {msg && <p className={msg.ok ? "note good" : "note bad"}>{msg.text}</p>}
+        {msg && (
+          <p className={msg.ok ? "note good" : "note bad"}>
+            {msg.text}
+            {msg.tx && <> <a href={`${EXPLORER}/tx/${msg.tx}`} target="_blank" rel="noreferrer">View transaction ↗</a></>}
+          </p>
+        )}
       </div>
     </div>
   );

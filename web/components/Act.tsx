@@ -2,22 +2,23 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatUnits, parseUnits } from "viem";
-import { client, tokenAbi, TUSDC, TWETH, vaultAbi, WETH_IS_TOKEN0 } from "@/lib/chain";
-import { shares as fmtShares } from "@/lib/format";
-import type { VaultDetail } from "@/lib/read";
-import { connect, reason, send, simulate, useWallet } from "@/lib/wallet";
+import { client, EXPLORER, tokenAbi, TUSDC, TWETH, vaultAbi, WETH_IS_TOKEN0 } from "@/lib/chain";
+import { faucet as mint, realign } from "@/lib/actions";
+import { sharesUsd, usd } from "@/lib/format";
+import { inBand, type VaultDetail } from "@/lib/read";
+import { connect, lastTx, reason, send, simulate, useWallet, walletClient } from "@/lib/wallet";
 
-const FAUCET = { weth: parseUnits("1", 18), usdc: parseUnits("3000", 6) };
 const pct99 = (v: bigint) => (v * 99n) / 100n; // 1% slippage room between the simulation and the block
 
 type Balances = { weth: bigint; usdc: bigint; shares: bigint };
+type Msg = { ok: boolean; text: string; tx?: string | null };
 
-/** A depositor's three jobs: get test tokens, deposit, withdraw. */
-export function Act({ vault, d, canDeposit, why, onDone }: {
+/** A depositor's whole path in one card: connect, get test tokens, deposit, see the position, withdraw. */
+export function Act({ vault, d, fee, tickSpacing, onDone }: {
   vault: `0x${string}`;
   d: VaultDetail;
-  canDeposit: boolean;
-  why: string;
+  fee: number;
+  tickSpacing: number;
   onDone: () => void;
 }) {
   const { account, wrongChain } = useWallet();
@@ -25,7 +26,7 @@ export function Act({ vault, d, canDeposit, why, onDone }: {
   const [bal, setBal] = useState<Balances | null>(null);
   const [eth, setEth] = useState("0.1");
   const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<Msg | null>(null);
 
   const load = useCallback(async () => {
     if (!account) return setBal(null);
@@ -39,13 +40,14 @@ export function Act({ vault, d, canDeposit, why, onDone }: {
     });
     setBal({ weth, usdc, shares });
   }, [account, vault]);
-  useEffect(() => void load().catch(() => {}), [load]);
+  useEffect(() => void load().catch(() => {}), [load, d]);
 
-  const run = (steps: () => Promise<string>) => async () => {
+  const run = (first: string, steps: () => Promise<string>) => async () => {
     setMsg(null);
+    setBusy(first);
     try {
       const text = await steps();
-      setMsg({ ok: true, text });
+      setMsg({ ok: true, text, tx: lastTx() });
       await load();
       onDone();
     } catch (e) {
@@ -65,7 +67,14 @@ export function Act({ vault, d, canDeposit, why, onDone }: {
     }
   })();
   const usdcIn = parseUnits(((Number(eth) || 0) * d.poolUsd * (first ? 1 : 1.02)).toFixed(6), 6);
+  const empty = bal !== null && bal.weth === 0n && bal.usdc === 0n;
   const short = bal !== null && (bal.weth < wethIn || bal.usdc < usdcIn);
+  const bandOk = inBand(d);
+  const blocked = d.safeMode
+    ? "This vault has stopped, so it takes no new deposits. Withdrawals still work."
+    : d.oracleUsd === null
+      ? "Deposits are paused: the Chainlink price is stale. Withdrawals still work."
+      : null;
 
   const approve = async (token: `0x${string}`, amount: bigint, label: string) => {
     const allowed = await client.readContract({ address: token, abi: tokenAbi, functionName: "allowance", args: [account!, vault] });
@@ -74,85 +83,126 @@ export function Act({ vault, d, canDeposit, why, onDone }: {
     await send({ address: token, abi: tokenAbi, functionName: "approve", args: [vault, amount] });
   };
 
-  const faucet = run(async () => {
-    setBusy("Minting tWETH…");
-    await send({ address: TWETH, abi: tokenAbi, functionName: "mint", args: [account!, FAUCET.weth] });
-    setBusy("Minting tUSDC…");
-    await send({ address: TUSDC, abi: tokenAbi, functionName: "mint", args: [account!, FAUCET.usdc] });
+  const faucet = run("Minting…", async () => {
+    await mint(account!, setBusy);
     return "You received 1 tWETH and 3,000 tUSDC.";
   });
-
-  const deposit = run(async () => {
+  const fix = run("Moving the pool…", async () => {
+    await realign(account!, d, fee, tickSpacing, setBusy);
+    return "The pool is back at the oracle price. You can deposit now.";
+  });
+  const deposit = run("Checking…", async () => {
     await approve(TWETH, wethIn, "tWETH");
     await approve(TUSDC, usdcIn, "tUSDC");
     const [a0, a1] = WETH_IS_TOKEN0 ? [wethIn, usdcIn] : [usdcIn, wethIn];
     setBusy("Depositing…");
     const [expected] = (await simulate({ address: vault, abi: vaultAbi, functionName: "deposit", args: [a0, a1, 0n, account!] })) as bigint[];
-    const [got, p0, p1] = (await send({ address: vault, abi: vaultAbi, functionName: "deposit", args: [a0, a1, pct99(expected), account!] })) as bigint[];
+    const [, p0, p1] = (await send({ address: vault, abi: vaultAbi, functionName: "deposit", args: [a0, a1, pct99(expected), account!] })) as bigint[];
     const [w, u] = WETH_IS_TOKEN0 ? [p0, p1] : [p1, p0];
-    return `Deposited ${formatUnits(w, 18)} tWETH and ${Number(formatUnits(u, 6)).toFixed(2)} tUSDC for ${fmtShares(got)} shares. Anything that didn't fit the vault's ratio was refunded.`;
+    return `Deposited ${Number(formatUnits(w, 18)).toFixed(4)} tWETH and ${Number(formatUnits(u, 6)).toFixed(2)} tUSDC. Anything that didn't fit the vault's ratio was refunded.`;
   });
-
   const withdraw = (pct: bigint) =>
-    run(async () => {
+    run("Withdrawing…", async () => {
       const s = (bal!.shares * pct) / 100n;
-      setBusy("Withdrawing…");
       const [e0, e1] = (await simulate({ address: vault, abi: vaultAbi, functionName: "withdraw", args: [s, 0n, 0n, account!] })) as bigint[];
       const [p0, p1] = (await send({ address: vault, abi: vaultAbi, functionName: "withdraw", args: [s, pct99(e0), pct99(e1), account!] })) as bigint[];
       const [w, u] = WETH_IS_TOKEN0 ? [p0, p1] : [p1, p0];
-      return `Withdrew ${formatUnits(w, 18)} tWETH and ${Number(formatUnits(u, 6)).toFixed(2)} tUSDC.`;
+      return `Withdrew ${Number(formatUnits(w, 18)).toFixed(4)} tWETH and ${Number(formatUnits(u, 6)).toFixed(2)} tUSDC.`;
     });
+
+  const note = msg && (
+    <p className={msg.ok ? "note good" : "note bad"} role="status">
+      {msg.text}
+      {msg.tx && <> <a href={`${EXPLORER}/tx/${msg.tx}`} target="_blank" rel="noreferrer">View transaction ↗</a></>}
+    </p>
+  );
 
   if (!account)
     return (
       <div className="card act">
-        <p className="lede">Connect a wallet on Unichain Sepolia to get free test tokens, deposit and withdraw.</p>
-        <div className="actions"><button className="btn" onClick={() => connect().catch((e) => setMsg({ ok: false, text: reason(e) }))}>Connect wallet</button></div>
-        {msg && <p className="note bad">{msg.text}</p>}
+        <h3 className="display">Try it with test tokens</h3>
+        <ol className="flow">
+          <li className="now">Connect a wallet on Unichain Sepolia</li>
+          <li>Get free test tokens (one click)</li>
+          <li>Deposit, watch it get scored, withdraw any time</li>
+        </ol>
+        <button className="btn" onClick={() => connect().catch((e) => setMsg({ ok: false, text: reason(e) }))}>Connect wallet</button>
+        {note}
       </div>
     );
 
+  if (wrongChain)
+    return (
+      <div className="card act">
+        <h3 className="display">One more step</h3>
+        <p className="muted">Your wallet is on another network. Bridle runs on Unichain Sepolia (testnet).</p>
+        <button className="btn" onClick={() => walletClient().catch((e) => setMsg({ ok: false, text: reason(e) }))}>Switch to Unichain Sepolia</button>
+        {note}
+      </div>
+    );
+
+  const mine = bal ? sharesUsd(bal.shares, d.records) : null;
+  const pctOfVault = bal && d.totalSupply > 0n ? Number((bal.shares * 10_000n) / d.totalSupply) / 100 : 0;
+
   return (
     <div className="card act">
+      <div className="position">
+        <span className="label">Your position</span>
+        <strong className="display">{bal === null ? "…" : bal.shares === 0n ? "$0" : mine === null ? "Deposited" : `≈ ${usd(Math.round(mine * 100) / 100)}`}</strong>
+        <span className="muted small">
+          {bal && bal.shares > 0n ? `${pctOfVault < 0.01 ? "<0.01" : pctOfVault}% of the vault` : "Nothing deposited yet"}
+          {" · "}
+          {bal ? `${Number(formatUnits(bal.weth, 18)).toFixed(3)} tWETH, ${Number(formatUnits(bal.usdc, 6)).toLocaleString("en-US", { maximumFractionDigits: 0 })} tUSDC in wallet` : ""}
+        </span>
+      </div>
+
       <div className="tabs" role="tablist" aria-label="Deposit or withdraw">
         {(["deposit", "withdraw"] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : undefined} onClick={() => setTab(t)}>
+          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : undefined} onClick={() => (setTab(t), setMsg(null))}>
             {t === "deposit" ? "Deposit" : "Withdraw"}
           </button>
         ))}
       </div>
 
-      <dl className="balances">
-        <div><dt className="label">tWETH</dt><dd className="mono">{bal ? Number(formatUnits(bal.weth, 18)).toFixed(4) : "…"}</dd></div>
-        <div><dt className="label">tUSDC</dt><dd className="mono">{bal ? Number(formatUnits(bal.usdc, 6)).toFixed(2) : "…"}</dd></div>
-        <div><dt className="label">Your shares</dt><dd className="mono">{bal ? fmtShares(bal.shares) : "…"}</dd></div>
-      </dl>
-
       {tab === "deposit" ? (
-        <>
-          <label className="field">
-            <span className="label">You put in</span>
-            <span className="input"><input inputMode="decimal" value={eth} onChange={(e) => setEth(e.target.value.replace(",", "."))} /><b>tWETH</b></span>
-          </label>
-          <p className="muted small">
-            plus about <strong>{Number(formatUnits(usdcIn, 6)).toLocaleString("en-US", { maximumFractionDigits: 2 })} tUSDC</strong> at the pool price
-            {first ? ". This first deposit sets the vault's ratio." : ". Whatever doesn't fit the vault's ratio comes straight back."}
-          </p>
-          <div className="actions">
-            <button className="btn" disabled={!!busy || wrongChain || !canDeposit || short || wethIn === 0n} onClick={deposit}>
-              {busy ?? "Deposit"}
-            </button>
-            <button className="btn btn-line" disabled={!!busy} onClick={faucet}>Get test tokens</button>
-          </div>
-          {!canDeposit && <p className="note">{why}</p>}
-          {canDeposit && short && <p className="note">Not enough test tokens for this amount. Use “Get test tokens” first.</p>}
-        </>
+        blocked ? (
+          <p className="note">{blocked}</p>
+        ) : empty ? (
+          <>
+            <p className="muted">Start with free test tokens: 1 tWETH and 3,000 tUSDC, minted straight to your wallet.</p>
+            <button className="btn" disabled={!!busy} onClick={faucet}>{busy ?? "Get test tokens"}</button>
+          </>
+        ) : !bandOk ? (
+          <>
+            <p className="note">
+              The pool price ({usd(Math.round(d.poolUsd))}) has drifted from Chainlink ({usd(Math.round(d.oracleUsd!))}), so
+              deposits pause: nobody can sell you a fake price. On a testnet nobody arbitrages it back, so you can, in one swap.
+            </p>
+            <button className="btn" disabled={!!busy} onClick={fix}>{busy ?? "Move the pool to the Chainlink price"}</button>
+          </>
+        ) : (
+          <>
+            <label className="field">
+              <span className="label">You put in</span>
+              <span className="input"><input inputMode="decimal" value={eth} onChange={(e) => setEth(e.target.value.replace(",", "."))} aria-label="tWETH amount" /><b>tWETH</b></span>
+            </label>
+            <p className="muted small">
+              plus about <strong>{Number(formatUnits(usdcIn, 6)).toLocaleString("en-US", { maximumFractionDigits: 2 })} tUSDC</strong> at the pool price.{" "}
+              {first ? "This first deposit sets the vault's ratio." : "Whatever doesn't fit the vault's ratio comes straight back."}
+            </p>
+            <div className="actions">
+              <button className="btn" disabled={!!busy || short || wethIn === 0n} onClick={deposit}>{busy ?? "Deposit"}</button>
+              <button className="btn btn-line" disabled={!!busy} onClick={faucet}>Get more test tokens</button>
+            </div>
+            {short && <p className="note">Not enough test tokens for this amount. Get more, or put in less.</p>}
+          </>
+        )
       ) : (
         <>
           <p className="muted small">You get your exact share of every position and idle balance, in both tokens. No fee, no lockup, and it works in any state.</p>
           <div className="actions">
             {[25n, 50n, 100n].map((p) => (
-              <button key={String(p)} className={p === 100n ? "btn" : "btn btn-line"} disabled={!!busy || wrongChain || !bal || bal.shares === 0n} onClick={withdraw(p)}>
+              <button key={String(p)} className={p === 100n ? "btn" : "btn btn-line"} disabled={!!busy || !bal || bal.shares === 0n} onClick={withdraw(p)}>
                 {p === 100n ? "Withdraw all" : `${p}%`}
               </button>
             ))}
@@ -161,8 +211,7 @@ export function Act({ vault, d, canDeposit, why, onDone }: {
           {bal?.shares === 0n && <p className="note">You don't hold shares in this vault yet.</p>}
         </>
       )}
-      {wrongChain && <p className="note">Switch your wallet to Unichain Sepolia (button at the top).</p>}
-      {msg && <p className={msg.ok ? "note good" : "note bad"}>{msg.text}</p>}
+      {note}
     </div>
   );
 }

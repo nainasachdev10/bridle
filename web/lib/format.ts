@@ -16,3 +16,13 @@ export const vsHold = (index: bigint) => {
   if (Math.abs(p) < 0.005) return "±0.00%";
   return `${p > 0 ? "+" : "−"}${Math.abs(p).toFixed(2)}%`;
 };
+
+/** Raw token1 (tUSDC, 6 decimals) per 1e18 shares at the last epoch close, times shares, in USD. null before any close. */
+export const sharesUsd = (v: bigint, records: { navPerShare: bigint }[]) => {
+  const nav = records.at(-1)?.navPerShare;
+  return nav === undefined ? null : Number((v * nav) / 10n ** 18n) / 1e6;
+};
+
+/** "$1.2k" style for the big stat numbers. */
+export const usdShort = (v: number | null) =>
+  v === null ? "–" : `$${v.toLocaleString("en-US", { notation: v >= 10_000 ? "compact" : "standard", maximumFractionDigits: v >= 100 ? 0 : 2 })}`;
