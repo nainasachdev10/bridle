@@ -19,20 +19,21 @@ export const demoFeedAbi = parseAbi([
   "function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)",
 ]);
 
-type Tx = { address: `0x${string}`; abi: readonly unknown[]; functionName: string; args?: readonly unknown[] };
+type Tx = { address: `0x${string}`; abi: readonly unknown[]; functionName: string; args?: readonly unknown[]; gas?: bigint };
 
 /** Simulate (a revert shows its reason before anything is sent), send, wait, print the explorer link. */
-export async function send(account: PrivateKeyAccount, tx: Tx): Promise<unknown> {
+export async function send(account: PrivateKeyAccount, tx: Tx) {
   const wallet = createWalletClient({ account, chain: unichainSepolia, transport: http() });
   // web/lib's client and this package's wallet client come from two copies of the same viem version
   // the public RPC is load-balanced: a node a block behind can miss the approve we just waited for, so retry
   const simulate = () => client.simulateContract({ ...tx, account } as never);
   const { request, result } = await simulate().catch(() => new Promise((r) => setTimeout(r, 3000)).then(simulate));
-  const hash = await wallet.writeContract(request as never);
+  // gas: a swap that should run a queued intent needs more than the wallet estimate (BridleHook.SWAP_RESERVE_GAS)
+  const hash = await wallet.writeContract({ ...(request as object), ...(tx.gas && { gas: tx.gas }) } as never);
   const receipt = await client.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") throw new Error(`${tx.functionName} reverted on chain: ${EXPLORER}/tx/${hash}`);
   console.log(`  ${tx.functionName}: ${EXPLORER}/tx/${hash}`);
-  return result;
+  return { result: result as unknown, receipt };
 }
 
 /** Everything the pre-check and the console need about one vault right now. */
@@ -61,12 +62,17 @@ export async function state(v: Vault) {
 }
 
 /** Curator signs the move (EIP-712), queues it, then anyone (here: the same account) executes it. */
-export async function queueAndExecute(curator: PrivateKeyAccount, d: VaultDetail, nonce: bigint, ranges: Range[]) {
+/** Sign and queue only: executeQueued, or any swap through beforeSwap, runs it. */
+export async function queue(curator: PrivateKeyAccount, d: VaultDetail, nonce: bigint, ranges: Range[]) {
   if (curator.address.toLowerCase() !== d.curator.toLowerCase())
     throw new Error(`This keystore is ${curator.address}, but the vault's curator is ${d.curator}.`);
   const intent = { poolId: d.poolId, curator: d.curator, ranges, nonce, deadline: BigInt(Math.floor(Date.now() / 1000) + 3600) };
   const signature = await curator.signTypedData({ domain: INTENT_DOMAIN, types: INTENT_TYPES, primaryType: "RebalanceIntent", message: intent });
   await send(curator, { address: HOOK, abi: hookAbi, functionName: "queueIntent", args: [intent, signature] });
+}
+
+export async function queueAndExecute(curator: PrivateKeyAccount, d: VaultDetail, nonce: bigint, ranges: Range[]) {
+  await queue(curator, d, nonce, ranges);
   await send(curator, { address: HOOK, abi: hookAbi, functionName: "executeQueued", args: [d.poolId] });
 }
 
