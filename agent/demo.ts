@@ -142,22 +142,26 @@ async function trade(label: string, shape?: string, trips = 3) {
       args: [key, { zeroForOne, amountSpecified, sqrtPriceLimitX96 }, { takeClaims: false, settleUsingBurn: false }, "0x"],
       gas: 3_000_000n, // above the wallet estimate, so beforeSwap has the gas to run the queued move
     });
-  for (let i = 1; i <= trips; i++) {
-    const s = d.oracleSqrt!;
-    console.log(`Round trip ${i} of ${trips}: sell ${Number(TRADE_WETH) / 1e18} tWETH (stops 1% below the oracle), buy back to the oracle`);
-    const { receipt } = await swap(sellWeth, -TRADE_WETH, sellWeth ? (s * 995n) / 1000n : (s * 1005n) / 1000n); // sqrt(0.99) ~ 0.995
-    if (ranges && i === 1) {
-      // read the swap's own logs, not the vault: a lagging RPC node could still show the old ranges
-      const ran = receipt.logs.some((l) => l.address.toLowerCase() === HOOK.toLowerCase() && l.topics[0] === REBALANCED);
-      if (ran) console.log("  The queued move ran inside that swap: the hook's Rebalanced event is in the trader's transaction.");
-      else {
-        console.log("  The move did not run inside the swap (see IntentSkipped on the explorer); running it with executeQueued.");
-        await send(dep, { address: HOOK, abi: hookAbi, functionName: "executeQueued", args: [d.poolId] });
+  try {
+    for (let i = 1; i <= trips; i++) {
+      const s = d.oracleSqrt!;
+      console.log(`Round trip ${i} of ${trips}: sell ${Number(TRADE_WETH) / 1e18} tWETH (stops 1% below the oracle), buy back to the oracle`);
+      const { receipt } = await swap(sellWeth, -TRADE_WETH, sellWeth ? (s * 995n) / 1000n : (s * 1005n) / 1000n); // sqrt(0.99) ~ 0.995
+      if (ranges && i === 1) {
+        // read the swap's own logs, not the vault: a lagging RPC node could still show the old ranges
+        const ran = receipt.logs.some((l) => l.address.toLowerCase() === HOOK.toLowerCase() && l.topics[0] === REBALANCED);
+        if (ran) console.log("  The queued move ran inside that swap: the hook's Rebalanced event is in the trader's transaction.");
+        else {
+          console.log("  The move did not run inside the swap (see IntentSkipped on the explorer); running it with executeQueued.");
+          await send(dep, { address: HOOK, abi: hookAbi, functionName: "executeQueued", args: [d.poolId] });
+        }
       }
+      await swap(!sellWeth, -(2n ** 128n), s); // exact input, stopped by the limit at the oracle price
     }
-    await swap(!sellWeth, -(2n ** 128n), s); // exact input, stopped by the limit at the oracle price
+  } finally {
+    // never leave an open allowance on the (unverified) test router, even if a swap failed
+    for (const t of [TWETH, TUSDC]) await send(dep, { address: t, abi: tokenAbi, functionName: "approve", args: [SWAP_ROUTER, 0n] });
   }
-  for (const t of [TWETH, TUSDC]) await send(dep, { address: t, abi: tokenAbi, functionName: "approve", args: [SWAP_ROUTER, 0n] });
 }
 
 async function close() {

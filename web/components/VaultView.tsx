@@ -38,7 +38,7 @@ export function VaultView({ address }: { address: `0x${string}` }) {
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
 
   const load = useCallback(
-    () => readDetail(address).then(setD).catch((e) => setError(String(e?.shortMessage ?? e))),
+    () => readDetail(address).then((x) => (setD(x), setError(null))).catch((e) => setError(String(e?.shortMessage ?? e))),
     [address],
   );
   useEffect(() => {
@@ -84,7 +84,7 @@ export function VaultView({ address }: { address: `0x${string}` }) {
       </div>
 
       <nav className="subnav" aria-label="On this page">
-        {SECTIONS.map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
+        {SECTIONS.filter(([id]) => id !== "history" || (d?.records.length ?? 0) > 0).map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
       </nav>
 
       {error && <p className="empty">Couldn't reach Unichain Sepolia right now ({error}). Refresh to try again.</p>}
