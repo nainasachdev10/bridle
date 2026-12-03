@@ -10,7 +10,9 @@ import { connect, lastTx, reason, send, simulate, useWallet, walletClient } from
 
 const pct99 = (v: bigint) => (v * 99n) / 100n; // 1% slippage room between the simulation and the block
 
-type Balances = { weth: bigint; usdc: bigint; shares: bigint };
+type Balances = { weth: bigint; usdc: bigint; shares: bigint; gas: bigint };
+
+const FAUCETS = "https://docs.unichain.org/docs/tools/faucets";
 type Msg = { ok: boolean; text: string; tx?: string | null };
 
 /** A depositor's whole path in one card: connect, get test tokens, deposit, see the position, withdraw. */
@@ -30,6 +32,7 @@ export function Act({ vault, d, fee, tickSpacing, onDone }: {
 
   const load = useCallback(async () => {
     if (!account) return setBal(null);
+    const gas = await client.getBalance({ address: account });
     const [weth, usdc, shares] = await client.multicall({
       allowFailure: false,
       contracts: [
@@ -38,7 +41,7 @@ export function Act({ vault, d, fee, tickSpacing, onDone }: {
         { address: vault, abi: vaultAbi, functionName: "balanceOf", args: [account] },
       ],
     });
-    setBal({ weth, usdc, shares });
+    setBal({ weth, usdc, shares, gas });
   }, [account, vault]);
   useEffect(() => void load().catch(() => {}), [load, d]);
 
@@ -164,7 +167,17 @@ export function Act({ vault, d, fee, tickSpacing, onDone }: {
         ))}
       </div>
 
-      {tab === "deposit" ? (
+      {bal?.gas === 0n ? (
+        <>
+          <p className="note">
+            Your wallet has no Unichain Sepolia ETH, which every transaction needs for gas (a fraction of a cent, free from a faucet).
+          </p>
+          <div className="actions">
+            <a className="btn" href={FAUCETS} target="_blank" rel="noreferrer">Get testnet ETH ↗</a>
+            <button className="btn btn-line" onClick={() => void load()}>I have it now</button>
+          </div>
+        </>
+      ) : tab === "deposit" ? (
         blocked ? (
           <p className="note">{blocked}</p>
         ) : empty ? (
