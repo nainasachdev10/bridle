@@ -8,7 +8,8 @@ may trade per epoch, how fast they may move. The hook checks every move against 
 **scored against simply holding** the same tokens, the curator earns a fee **only on new highs**, their **bond burns**
 if they fall too far behind, and depositors can **always withdraw in kind**: no lockup, no exit fee, no permission.
 
-- Live site: **https://bridle-uhi.vercel.app** (leaderboard, vault pages, deposit/withdraw, curator console)
+- Live site: **https://bridle-uhi.vercel.app** (leaderboard, vault dashboards, deposit/withdraw, curator console)
+- Demo video (under 5 min): **VIDEO_LINK**
 - Chain: Unichain Sepolia (1301), [addresses below](#deployed-on-unichain-sepolia), all source-verified on Blockscout
 - Built for UHI11, the Uniswap Hook Incubator hookathon
 
@@ -153,7 +154,8 @@ Measured on Unichain Sepolia (real transactions or the fork test, cold storage):
 | `lockBond` | 84,296 |
 | `queueIntent` (signature + every mandate check) | 204,570 |
 | `executeQueued`, idle → 2 ranges | 458,209 |
-| Trader's swap **plus** a 3-range deployment inside `beforeSwap` | 576,620 |
+| Trader's swap **plus** a 3-range deployment inside `beforeSwap` (fork test) | 576,620 |
+| Trader's swap that ran a queued 2-range move inside `beforeSwap` (on chain, `npm run demo trade`) | 489,905 |
 | `closeEpoch` with 3 positions (NAV, index, fee/breach) | 427,453 |
 | `withdraw` (tests, median / max) | 220,291 / 457,140 |
 
@@ -176,9 +178,12 @@ always finishes.
 Uses Uniswap v4 PoolManager `0x00b036b58a818b1bc34d502d3fe730db729e62ac` and Chainlink ETH/USD
 `0xd9c93081210dFc33326B2af4C2c11848095E6a9a`. Testnet mandates use 5-minute epochs and a 10-minute amendment delay.
 
-**About the scores on the site.** Testnet pools have almost no trading, so the ranges earn almost no fees, while
-every price move costs a little against holding. Small negative scores are the honest result of that, not a bug.
-The Reckless vault prices with a DemoFeed so the breach can be shown on camera; the other two use the real feed.
+**About the scores on the site.** Testnet pools have almost no trading, so ranges earn fees only when someone trades.
+`npm run demo trade` sends real round-trip swaps through a pool: Steady's ranges earned those fees, its score went
+above holding, and its curator was paid the first performance fee (epoch 2563 on the vault's track record). Vaults
+whose pool saw no trades sit slightly below holding, which is the honest result, not a bug.
+The Reckless vault prices with a DemoFeed so the breach can be shown on camera; the other two use the real feed. The DemoFeed counts as stale an hour after its last update, so the Reckless page can read "Stale"
+(deposits pause, withdrawals still work) until `npm run demo feed` sets it again.
 
 ## Run it
 
