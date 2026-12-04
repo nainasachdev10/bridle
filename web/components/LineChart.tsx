@@ -51,8 +51,8 @@ export function LineChart({
   const tag =
     hover === null
       ? ""
-      : [hover === 0 ? "START" : `EPOCH ${hover}`, ...series.filter((s) => s.values[hover] !== undefined).map((s) => `${s.label.toUpperCase()} ${pct(s.values[hover], 1)}`)].join(" · ");
-  const tagW = tag.length * 6.9 + 16;
+      : [hover === 0 ? "START" : `EPOCH ${hover}`, ...series.filter((s) => s.values[hover] !== undefined).map((s) => `${s.label.split(" ").at(-1)!.toUpperCase()} ${pct(s.values[hover], 1)}`)].join(" · ");
+  const tagW = tag.length * 7.4 + 16;
   const tagX = hover === null ? 0 : Math.max(L, Math.min(W - R - tagW, x(hover) - tagW / 2));
 
   return (
