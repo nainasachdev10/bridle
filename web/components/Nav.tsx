@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { VAULTS } from "@/lib/chain";
 
 const LINKS = [
   ["scoring", "Scoring", "/#scoring"],
-  ["vaults", "Vaults", "/vaults"],
+  ["vaults", "Vaults", `/vault/${VAULTS[0].address}`], // straight to a dashboard; its switcher and "All vaults" cover the rest
   ["how", "How it works", "/#how"],
 ] as const;
 
