@@ -13,7 +13,7 @@ that run inside traders' swaps · an AI curator that cannot break its rules · 2
 coverage · every contract source-verified · a site where anyone can get test tokens, deposit and withdraw in a few clicks.
 
 - Live site: **https://bridle-uhi.vercel.app** (leaderboard, vault dashboards, deposit/withdraw, curator console)
-- Demo video (under 5 min): **VIDEO_LINK**
+- Demo video (under 5 min): **https://drive.google.com/file/d/1wxoRG1d9DyPeYUHyZeaI51bRpsYdval2/view**
 - Chain: Unichain Sepolia (1301), [addresses below](#deployed-on-unichain-sepolia), all source-verified on Blockscout
 - Built for UHI11, the Uniswap Hook Incubator hookathon
 
@@ -219,8 +219,13 @@ Uses Uniswap v4 PoolManager `0x00b036b58a818b1bc34d502d3fe730db729e62ac` and Cha
 `npm run demo trade` sends real round-trip swaps through a pool: Steady's ranges earned those fees, its score went
 above holding, and its curator was paid the first performance fee (epoch 2563 on the vault's track record). Vaults
 whose pool saw no trades sit slightly below holding, which is the honest result, not a bug.
-The Reckless vault prices with a DemoFeed so the breach can be shown on camera; the other two use the real feed. The DemoFeed counts as stale an hour after its last update, so the Reckless page can read "Stale"
-(deposits pause, withdrawals still work) until `npm run demo feed` sets it again.
+The Reckless vault prices with a DemoFeed so a price crash can be staged; the other two use the real feed.
+**Reckless is now in safe mode, by the liveness rule**: its curator made no move for more than 12 epochs, so the
+next epoch close froze the vault and pulled every position back to idle (`BridleVault.sol:306-314`). It takes no
+new deposits, and withdrawals still work, as the depositor's withdrawal right after the stop shows. A staged 20% drop
+cost Reckless only 1.66% against holding, below its 5% breach line, so the
+bond was not burned on chain. The breach path (bond burned into depositors' shares, safe mode, holders' claim per
+share rising) is covered by `test/unit/SafeMode.t.sol` and invariant 5.
 
 ## Run it
 
@@ -249,7 +254,7 @@ npm test                          # gate + keystore self-checks, no network
 npm run demo status               # every vault's state, no keys
 npm run demo all                  # refresh demo price, realign pools, seed deposits, lock bonds, first moves
 npm run agent -- --rounds 8       # Claude curates the Agent vault for 8 epochs and closes every vault's epochs
-npm run demo breach               # Reckless: price -20%, epoch closes, bond burns, safe mode, depositor still exits
+npm run demo breach               # Reckless: price -20%, epoch closes; breach (bond burns) or safe mode; depositor still exits
 ```
 
 ## Limits
