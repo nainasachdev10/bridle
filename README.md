@@ -17,9 +17,9 @@
 
 ```mermaid
 flowchart LR
-    C["Curator<br/><b>decides</b><br/>signs an EIP-712 intent"] -->|intent| H
-    D["Depositors"] -->|deposit / withdraw in kind| V["BridleVault<br/><b>holds</b><br/>shares, bond, fee"]
-    V <-->|only caller| H["BridleHook<br/><b>checks</b><br/>mandate · oracle band · score"]
+    C["Curator: decides (signs an EIP-712 intent)"] -->|signed intent| H
+    D["Depositors"] -->|"deposit or withdraw in kind"| V["BridleVault: holds (shares, bond, fee)"]
+    V <-->|only caller| H["BridleHook: checks (mandate, oracle band, score)"]
     T["Any trader's swap"] -->|beforeSwap runs the queued move| H
     O["Chainlink ETH/USD"] --> H
     H --> P["Uniswap v4 pool"]
@@ -66,7 +66,7 @@ the curator can be **an AI that cannot break its rules** (Claude proposes, code 
 
 **Contents:** [For judges](#for-judges-see-it-work-in-two-minutes) · [Who it's for](#who-its-for) ·
 [Prior art](#prior-art-erc-8192) · [How it works](#how-it-works) · [Integrations](#integrations-with-fileline) ·
-[Tests](#tests) · [Gas](#gas) · [Deployments](#deployed-on-unichain-sepolia) · [Run it](#run-it) · [Limits](#limits)
+[Tests](#tests) · [Gas](#gas) · [Deployments](#deployed-on-unichain-sepolia) · [Run it](#run-it)
 
 ## For judges: see it work in two minutes
 
@@ -166,7 +166,7 @@ No `hookData`, no fee override, zero delta.
 - Claude proposes, code decides: the answer is parsed, shape-checked and run through every mandate check before anything is signed: [`agent/gate.ts:7`](agent/gate.ts#L7), using the same TS port of `MandateLib` as the web console: [`web/lib/precheck.ts:45`](web/lib/precheck.ts#L45)
 - Curator keys stay in Foundry keystores, decrypted in memory after a password prompt: [`agent/keys.ts:9`](agent/keys.ts#L9)
 
-Reactive Network: not built (see [Limits](#limits)). `closeEpoch` and `executeQueued` are permissionless, so any keeper works.
+Reactive Network: not built. `closeEpoch` and `executeQueued` are permissionless, so any keeper works.
 
 ## Contracts
 
@@ -285,22 +285,6 @@ npm run demo all                  # refresh demo price, realign pools, seed depo
 npm run agent -- --rounds 8       # Claude curates the Agent vault for 8 epochs and closes every vault's epochs
 npm run demo breach               # Reckless: price -20%, epoch closes; breach (bond burns) or safe mode; depositor still exits
 ```
-
-## Limits
-
-Known and deliberate; more in [`PROGRESS.md`](PROGRESS.md#known-issues).
-
-- **Rebalance sandwich, bounded.** Someone can push the pool price inside the band before an execution; the loss
-  is bounded by `oracleBandBps`, which is capped at 5% and can only tighten.
-- **Who closes picks the reading.** `closeEpoch` is permissionless, so the first caller after an epoch ends picks the
-  exact oracle reading in that window. A keeper (the unbuilt Reactive watcher) would close promptly.
-- **No per-depositor fee equalization.** Whoever holds at close shares the fee; with 5-minute epochs this is dust.
-- **No L2 sequencer-uptime check** on the Chainlink feed.
-- **Safe-mode unwind uses the pool price.** It costs a manipulator the swap, and the vault keeps the fees.
-- **Testnet pools drift out of band** because nobody arbitrages them. Anyone can move a pool back to the oracle price
-  from the site or with `npm run demo realign`.
-- **The agent runs on the curator's machine** (it needs their keystore and Claude login); the site only reads the chain.
-- **Reactive watcher not built** (it was first in the cut order). Everything it would do is a permissionless call.
 
 ## Credits
 
