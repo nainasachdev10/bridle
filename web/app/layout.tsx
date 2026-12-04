@@ -42,7 +42,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <div>
               <h4 className="display">Explore</h4>
               <nav>
-                <Link href="/#vaults">Vaults</Link>
+                <Link href="/vaults">Vaults</Link>
                 <Link href="/#how">How it works</Link>
                 <Link href="/#scoring">Scoring</Link>
               </nav>

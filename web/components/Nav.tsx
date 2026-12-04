@@ -5,9 +5,9 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 const LINKS = [
-  ["scoring", "Scoring"],
-  ["vaults", "Vaults"],
-  ["how", "How it works"],
+  ["scoring", "Scoring", "/#scoring"],
+  ["vaults", "Vaults", "/vaults"],
+  ["how", "How it works", "/#how"],
 ] as const;
 
 /** Top navigation. On the home page the link of the section in view is marked; on a vault page, "Vaults". */
@@ -29,11 +29,12 @@ export function Nav() {
     return () => io.disconnect();
   }, [home]);
 
-  const active = (id: string) => (home ? inView === id : id === "vaults" && path?.startsWith("/vault"));
+  // Vaults is its own page (and every /vault/... page); the other two are sections of the home page
+  const active = (id: string) => (id === "vaults" ? !!path?.startsWith("/vault") : home && inView === id);
   return (
     <nav className="nav" aria-label="Main">
-      {LINKS.map(([id, label]) => (
-        <Link key={id} href={`/#${id}`} className={active(id) ? "active" : undefined} aria-current={active(id) ? "true" : undefined}>
+      {LINKS.map(([id, label, href]) => (
+        <Link key={id} href={href} className={active(id) ? "active" : undefined} aria-current={active(id) ? "true" : undefined}>
           {label}
         </Link>
       ))}

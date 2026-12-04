@@ -37,7 +37,10 @@ let watching = false;
 function watch(eth: Eip1193) {
   if (watching) return;
   watching = true;
-  eth.on?.("accountsChanged", (a: string[]) => set({ account: (a[0] as Address) ?? null }));
+  eth.on?.("accountsChanged", (a: string[]) => {
+    if (!a[0]) remember(false); // disconnected in the wallet: don't restore on the next visit
+    set({ account: (a[0] as Address) ?? null });
+  });
   eth.on?.("chainChanged", (c: string) => set({ chainId: Number(c) }));
 }
 
@@ -47,15 +50,32 @@ async function read(eth: Eip1193, method: "eth_accounts" | "eth_requestAccounts"
   set({ account: account ?? null, chainId: Number(await eth.request({ method: "eth_chainId" })) });
 }
 
+// Some wallets (Brave's, a locked MetaMask) pop up even for eth_accounts, so only restore after a real connect.
+const KEY = "bridle:connected";
+function remember(on: boolean) {
+  try {
+    if (on) localStorage.setItem(KEY, "1");
+    else localStorage.removeItem(KEY);
+  } catch {}
+}
+const remembered = () => {
+  try {
+    return localStorage.getItem(KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
 export async function connect() {
   if (!window.ethereum) throw new Error("No browser wallet found. Install MetaMask or Rabby, then reload.");
   await read(window.ethereum, "eth_requestAccounts");
+  remember(true);
 }
 
-/** Current wallet state; restores an already-approved connection on first use without a prompt. */
+/** Current wallet state. Restores a connection only if this browser connected here before: nothing pops up on load. */
 export function useWallet() {
   useEffect(() => {
-    if (window.ethereum) read(window.ethereum, "eth_accounts").catch(() => {});
+    if (window.ethereum && remembered()) read(window.ethereum, "eth_accounts").catch(() => {});
   }, []);
   const s = useSyncExternalStore(
     (f) => (subs.add(f), () => subs.delete(f)),

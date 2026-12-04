@@ -68,7 +68,7 @@ export function VaultView({ address }: { address: `0x${string}` }) {
   return (
     <div className="wrap vault">
       <div className="crumbs">
-        <Link href="/#vaults">← All vaults</Link>
+        <Link href="/vaults">← All vaults</Link>
         <nav className="switch" aria-label="Switch vault">
           {VAULTS.map((v) => (
             <Link key={v.address} href={`/vault/${v.address}`} className={v.address === address ? "on" : undefined} aria-current={v.address === address ? "page" : undefined}>

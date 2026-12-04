@@ -1,24 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
 import { Bars, BluePanel, HeroArt } from "@/components/Art";
 import { LineChart } from "@/components/LineChart";
-import { Stat, status, StatusChip } from "@/components/ui";
+import { Stat } from "@/components/ui";
+import { useVaultRows, VaultCards, VaultTable } from "@/components/Vaults";
 import { VAULTS } from "@/lib/chain";
-import { sharesUsd, short, usdShort, vsHold } from "@/lib/format";
-import { indexSeries, readRecords, readSummary, type EpochRecord, type VaultSummary } from "@/lib/read";
+import { vsHold } from "@/lib/format";
+import { indexSeries } from "@/lib/read";
 
-type Row = VaultSummary & Omit<(typeof VAULTS)[number], "address"> & { records: EpochRecord[] };
 
 const COLORS = ["var(--cobalt)", "var(--ink)", "var(--ink-50)"];
-const FILTERS = [
-  { key: "all", label: "All" },
-  { key: "Active", label: "Active" },
-  { key: "Not bonded", label: "Not bonded" },
-  { key: "Safe mode", label: "Safe mode" },
-] as const;
 
 const STEPS = [
   ["Deposit two tokens", "Add both tokens of the pair in the vault's ratio and get vault shares back. Deposits pause whenever the pool and Chainlink disagree, so nobody can sell you a fake price."],
@@ -28,27 +20,7 @@ const STEPS = [
 ];
 
 export default function Home() {
-  const router = useRouter();
-  const [rows, setRows] = useState<Row[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
-
-  useEffect(() => {
-    const load = () => Promise.all(
-      VAULTS.map(async (v) => {
-        const s = await readSummary(v.address);
-        return { ...v, ...s, records: await readRecords(v.address, s.recordCount) };
-      }),
-    )
-      .then((r) => setRows(r.sort((a, b) => (b.index > a.index ? 1 : b.index < a.index ? -1 : 0))))
-      .then(() => setError(null), (e) => setError(String(e?.shortMessage ?? e)));
-    load();
-    const t = setInterval(() => document.visibilityState === "visible" && load(), 30_000);
-    return () => clearInterval(t);
-  }, []);
-
-  const shown = useMemo(() => rows?.filter((r) => filter === "all" || status(r).text === filter) ?? [], [rows, filter]);
-  const count = (k: string) => rows?.filter((r) => k === "all" || status(r).text === k).length ?? 0;
+  const { rows, error } = useVaultRows();
   const epochs = rows?.reduce((n, r) => n + r.recordCount, 0);
   const best = rows?.find((r) => r.recordCount > 0);
 
@@ -64,7 +36,7 @@ export default function Home() {
               they signed, they're scored against simply holding, and their bond burns if they fall too far behind.
             </p>
             <div className="actions">
-              <a className="btn" href="#vaults">Browse the vaults</a>
+              <Link className="btn" href="/vaults">Browse the vaults</Link>
               <a className="link-hatch" href="#how">How it works</a>
             </div>
           </div>
@@ -101,7 +73,7 @@ export default function Home() {
               <Stat num={rows ? String(rows.length) : "…"} text="vaults live on Unichain Sepolia" />
               <Stat num={epochs === undefined ? "…" : String(epochs)} unit="epochs" text="closed and scored against holding" />
               <Stat num={best ? vsHold(best.index) : "–"} text={best ? `best score so far, by ${best.label}` : "best score so far: nothing scored yet"} />
-              <Stat num={rows ? String(count("Safe mode")) : "…"} text="vaults stopped in safe mode" />
+              <Stat num={rows ? String(rows.filter((r) => r.safeMode).length) : "…"} text="vaults stopped in safe mode" />
             </div>
           </div>
         </section>
@@ -112,45 +84,7 @@ export default function Home() {
             <h2 className="display">Pick a curator, then follow their line</h2>
             <p className="lede">Each vault is one Uniswap pool run by one curator under signed rules. Pick a row to deposit test tokens and watch it get scored.</p>
           </div>
-          <div className="tabs" role="tablist" aria-label="Filter vaults by status">
-            {FILTERS.map((f) => (
-              <button key={f.key} role="tab" aria-selected={filter === f.key} className={filter === f.key ? "on" : undefined} onClick={() => setFilter(f.key)}>
-                {f.label}<span>{rows ? count(f.key) : ""}</span>
-              </button>
-            ))}
-          </div>
-          {error && <p className="empty">Couldn't reach Unichain Sepolia right now ({error}). Refresh to try again.</p>}
-          {!rows && !error && <p className="empty">Reading the vaults from Unichain Sepolia…</p>}
-          {rows && shown.length === 0 && <p className="empty">No vault is in this state right now.</p>}
-          {rows && shown.length > 0 && (
-            <div className="scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Vault</th><th>Curator</th><th>Status</th><th className="num">Score vs holding</th>
-                    <th className="num">Deposits</th><th className="num">Epochs</th><th className="num">Beat holding</th><th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {shown.map((r) => (
-                    <tr key={r.address} className="link" onClick={() => router.push(`/vault/${r.address}`)}>
-                      <td>
-                        <Link href={`/vault/${r.address}`} style={{ textDecoration: "none" }}><strong>{r.label}</strong></Link>
-                        <span className="sub">{r.blurb}</span>
-                      </td>
-                      <td className="mono">{short(r.curator)}</td>
-                      <td><StatusChip v={r} /></td>
-                      <td className="num">{r.recordCount === 0 ? "not scored yet" : vsHold(r.index)}</td>
-                      <td className="num">{usdShort(sharesUsd(r.totalSupply, r.records))}</td>
-                      <td className="num">{r.recordCount}</td>
-                      <td className="num">{r.goodEpochs.toString()}</td>
-                      <td className="go">Open →</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <VaultTable rows={rows} error={error} />
         </section>
 
       </div>
@@ -184,26 +118,7 @@ export default function Home() {
             <h2 className="display">Vaults, filed by temperament</h2>
             <p className="lede">The strip on each vault tells you its character before you read a word: stripes for calm, hatching for automated, rings for the demo.</p>
           </div>
-          <div className="filed">
-            {VAULTS.map((v, i) => {
-              const r = rows?.find((x) => x.address === v.address);
-              return (
-                <Link key={v.address} href={`/vault/${v.address}`} className={`file${i === 0 ? " file-lead" : ""}`}>
-                  <span className={`strip strip-${v.strip}`} />
-                  <div className="file-body">
-                    {i === 0 && <div className="collage" aria-hidden="true"><i /><i /><i /></div>}
-                    <h3 className="display">{v.label}</h3>
-                    <p>{v.blurb}</p>
-                    <div className="file-foot">
-                      {r ? <StatusChip v={r} /> : <span className="label">Reading…</span>}
-                      <span className="mono small">{r && r.recordCount > 0 ? `${vsHold(r.index)} vs holding · ${r.recordCount} epochs` : "not scored yet"}</span>
-                    </div>
-                    <span className="entry-go">Open vault →</span>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
+          <VaultCards rows={rows} />
         </section>
       </div>
 
@@ -218,7 +133,7 @@ export default function Home() {
               </p>
             </div>
             <div className="actions">
-              <a className="btn" href="#vaults">Choose a vault</a>
+              <Link className="btn" href="/vaults">Choose a vault</Link>
               <a className="btn btn-line" href="#how">Read the rules</a>
             </div>
           </div>
