@@ -8,7 +8,7 @@ import { inBand, readDetail, type Mandate, type VaultDetail } from "@/lib/read";
 import { Act } from "./Act";
 import { Console } from "./Console";
 import { LineChart } from "./LineChart";
-import { Answer, Stat, status, StatusChip } from "./ui";
+import { StatusChip } from "./ui";
 
 const TERMS: { key: keyof Mandate; label: string; fmt: (v: number) => string; hint: string }[] = [
   { key: "perfFeeBps", label: "Performance fee", fmt: bps, hint: "Paid in new shares, only on gains above the previous best. Can only go down." },
@@ -23,10 +23,6 @@ const TERMS: { key: keyof Mandate; label: string; fmt: (v: number) => string; hi
   { key: "amendmentDelay", label: "Notice for rule changes", fmt: minutes, hint: "New terms wait this long before applying, so you can leave first." },
   { key: "maxIdleEpochs", label: "Idle limit", fmt: (v) => `${v} epochs`, hint: "A curator who does nothing for this long is treated as gone, and the vault stops safely." },
 ];
-
-const SECTIONS = [
-  ["overview", "Overview"], ["performance", "Performance"], ["positions", "Positions"], ["rules", "Rules"], ["curator", "Curator console"], ["history", "History"],
-] as const;
 
 /** USD per ETH at a tick (tWETH 18 decimals, tUSDC 6). */
 const usdAt = (tick: number) => (WETH_IS_TOKEN0 ? 1.0001 ** tick * 1e12 : 1e12 / 1.0001 ** tick);
@@ -56,104 +52,89 @@ export function VaultView({ address }: { address: `0x${string}` }) {
   const nav = d ? [1, ...d.records.map((r) => Number(r.navPerShare) / base)] : [];
   const hold = d ? [1, ...d.records.map((r) => Number((r.navPerShare * 10n ** 18n) / r.index) / base)] : [];
 
+  const [tab, setTab] = useState<"rules" | "history" | "curator">("rules");
+  const kpis = d && [
+    {
+      label: "Score vs holding",
+      value: d.recordCount === 0 ? "–" : vsHold(d.index),
+      note: d.recordCount === 0 ? "first epoch not closed yet" : `best ${vsHold(d.highWaterMark)}, before fees`,
+      tone: d.recordCount === 0 ? "" : d.index >= 10n ** 18n ? "up" : "down",
+    },
+    { label: "Epochs beating holding", value: `${d.goodEpochs} / ${d.recordCount}`, note: `scored every ${minutes(d.mandate.epochLength)}`, tone: "" },
+    { label: "Deposits", value: usdShort(sharesUsd(d.totalSupply, d.records)), note: `cap ${usdShort(sharesUsd(d.capacity, d.records))}, grows with good epochs`, tone: "" },
+    { label: "Curator bond", value: usdShort(sharesUsd(d.postedBond, d.records)), note: `burned if the score falls ${bps(d.mandate.maxDrawdownBps)} below its best`, tone: "" },
+  ];
+
   return (
-    <div className="wrap">
+    <div className="wrap vault">
       <div className="crumbs">
         <Link href="/#vaults">← All vaults</Link>
       </div>
 
-      <div className="hero hero-vault">
-        <div className="hero-copy">
-          <span className="label">Vault · priced by {meta.feed}</span>
-          <h1 className="display">{meta.label}</h1>
-          <p className="lede">{meta.blurb}</p>
-          <div className="actions">
-            {d ? <StatusChip v={d} /> : <span className="label">Reading the vault…</span>}
+      <header className="vault-head">
+        <div>
+          <div className="vault-title">
+            <h1 className="display">{meta.label}</h1>
+            {d ? <StatusChip v={d} /> : <span className="label">Reading…</span>}
             {breach >= 0 && <span className="chip chip-breach">Breached</span>}
-            {d && (
-              <span className="mono small">
-                curator <a href={`${EXPLORER}/address/${d.curator}`}>{short(d.curator)}</a> · vault{" "}
-                <a href={`${EXPLORER}/address/${address}`}>{short(address)}</a>
-              </span>
-            )}
           </div>
+          <p className="muted">{meta.blurb}</p>
         </div>
-        <div className="hero-act" id="act">
-          {d ? <Act vault={address} d={d} fee={meta.fee} tickSpacing={meta.tickSpacing} onDone={load} /> : <div className="card act"><span className="label">Reading the vault…</span></div>}
-        </div>
-      </div>
-
-      <nav className="subnav" aria-label="On this page">
-        {SECTIONS.filter(([id]) => id !== "history" || (d?.records.length ?? 0) > 0).map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
-      </nav>
+        <dl className="vault-meta mono small">
+          <div><dt>Priced by</dt><dd>{meta.feed}</dd></div>
+          {d && <div><dt>Curator</dt><dd><a href={`${EXPLORER}/address/${d.curator}`} target="_blank" rel="noreferrer">{short(d.curator)}</a></dd></div>}
+          <div><dt>Vault</dt><dd><a href={`${EXPLORER}/address/${address}`} target="_blank" rel="noreferrer">{short(address)}</a></dd></div>
+        </dl>
+      </header>
 
       {error && <p className="empty">Couldn't reach Unichain Sepolia right now ({error}). Refresh to try again.</p>}
 
-      {d && (
-        <>
-          {d.pending && (
-            <div className="notice">
-              <strong>New rules proposed.</strong>{" "}
-              {d.safeMode
-                ? "This vault has stopped, so these rules will never apply."
-                : now < d.applyAfter
-                  ? `They can apply in ${minutes(d.applyAfter - now)}. If you disagree, withdraw before then: withdrawals never need permission.`
-                  : "Their notice period is over; anyone can apply them now."}
-              <ul>
-                {changed.map((t) => (
-                  <li key={t.key}>
-                    {t.label}: {t.fmt(d.mandate[t.key])} → <strong>{t.fmt(d.pending![t.key])}</strong>
-                  </li>
-                ))}
-              </ul>
+      {d?.pending && (
+        <div className="notice">
+          <strong>New rules proposed.</strong>{" "}
+          {d.safeMode
+            ? "This vault has stopped, so these rules will never apply."
+            : now < d.applyAfter
+              ? `They can apply in ${minutes(d.applyAfter - now)}. If you disagree, withdraw before then: withdrawals never need permission.`
+              : "Their notice period is over; anyone can apply them now."}
+          <ul>
+            {changed.map((t) => (
+              <li key={t.key}>
+                {t.label}: {t.fmt(d.mandate[t.key])} → <strong>{t.fmt(d.pending![t.key])}</strong>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {d?.safeMode && (
+        <div className="notice bad">
+          <strong>This vault has stopped{breach >= 0 ? " after a breach" : " because its curator went quiet"}.</strong> Nothing
+          moves any more and every position is idle. Withdrawals work as always.
+          {breach >= 0 && " The curator's bond was burned, so every other holder's share grew."}
+        </div>
+      )}
+
+      <div className="dash">
+        <div className="dash-main">
+          {kpis ? (
+            <div className="kpis">
+              {kpis.map((k) => (
+                <div key={k.label} className="kpi">
+                  <span className="label">{k.label}</span>
+                  <b className={`display ${k.tone}`}>{k.value}</b>
+                  <span className="small muted">{k.note}</span>
+                </div>
+              ))}
             </div>
-          )}
-          {d.safeMode && (
-            <div className="notice bad">
-              <strong>This vault has stopped{breach >= 0 ? " after a breach" : " because its curator went quiet"}.</strong> Nothing
-              moves any more and every position is idle. Withdrawals work as always.
-              {breach >= 0 && " The curator's bond was burned, so every other holder's share grew."}
-            </div>
+          ) : (
+            <p className="empty">Reading the vault from Unichain Sepolia…</p>
           )}
 
-          <section className="section" id="overview" style={{ paddingTop: "var(--s7)" }}>
-            <div className="answers">
-              <Answer
-                q="Is it beating holding?"
-                a={d.recordCount === 0 ? "Not scored yet" : vsHold(d.index)}
-                note={
-                  d.recordCount === 0
-                    ? `Scoring starts once the vault holds deposits and its first ${minutes(d.mandate.epochLength)} epoch closes.`
-                    : `Across ${d.recordCount} epochs, before the curator's fee. Best so far ${vsHold(d.highWaterMark)}.`
-                }
-                tone={d.recordCount === 0 ? undefined : d.index >= 10n ** 18n ? "good" : "bad"}
-              />
-              <Answer q="Can I withdraw?" a="Yes, any time" note="Your exact share of every position and idle balance. No lockup, no fee, no permission needed." tone="good" />
-              <Answer
-                q="Are the rules changing?"
-                a={d.pending ? (now < d.applyAfter ? `In ${minutes(d.applyAfter - now)}` : "Ready to apply") : "No"}
-                note={
-                  d.pending
-                    ? `${changed.length} ${changed.length === 1 ? "term changes" : "terms change"}; see the notice above.`
-                    : `Any change needs ${minutes(d.mandate.amendmentDelay)} notice, so you'd see it here first.`
-                }
-                tone={d.pending ? "bad" : undefined}
-              />
-            </div>
-            <p className="muted" style={{ marginTop: "var(--s5)" }}>
-              <strong>{status(d).text}.</strong> {status(d).meaning}
-            </p>
-          </section>
-
-          <section className="section" id="performance">
-            <div className="section-head">
-              <h2 className="display">One share, read as one line</h2>
-              <p className="lede">What one share of this vault is worth, against what the same tokens would be worth if simply held. Both are valued at the oracle price.</p>
-            </div>
-            <div className="split">
-              <div className="card">
-                <div className="card-head">
-                  <h3 className="display">{meta.label}, every epoch</h3>
+          {d && (
+            <>
+              <section className="panel">
+                <div className="panel-head">
+                  <h2>One share vs simply holding</h2>
                   <span className="chip chip-live">On chain</span>
                 </div>
                 <LineChart
@@ -164,119 +145,111 @@ export function VaultView({ address }: { address: `0x${string}` }) {
                   knot={breach >= 0 ? { series: 1, index: breach + 1 } : undefined}
                   empty={`Nothing scored yet. The lines start when the first ${minutes(d.mandate.epochLength)} epoch closes.`}
                 />
-              </div>
-              <div className="stats">
-                <Stat num={d.recordCount === 0 ? "–" : vsHold(d.index)} text="score against holding, before fees" />
-                <Stat num={String(d.goodEpochs)} unit={`of ${d.recordCount}`} text="epochs that beat holding" />
-                <Stat num={usdShort(sharesUsd(d.postedBond, d.records))} text="curator's own money at stake as bond, burned on a breach" />
-                <Stat num={usdShort(sharesUsd(d.totalSupply, d.records))} text={`deposited, of a ${usdShort(sharesUsd(d.capacity, d.records))} cap that grows with each epoch that beats holding`} />
-              </div>
-            </div>
-          </section>
+              </section>
 
-          <section className="section" id="positions">
-            <div className="section-head">
-              <h2 className="display">Where the liquidity sits</h2>
-              <p className="lede">The ranges the curator has placed right now, and the two prices every move is checked against.</p>
-            </div>
-            <div className="split">
-              <div>
-                {d.positions.length === 0 ? (
-                  <p className="empty">No positions: all capital is sitting idle in the vault.</p>
-                ) : (
-                  <table>
-                    <thead><tr><th>Price range, USD per ETH</th><th className="num">Weight</th><th>Earning fees?</th></tr></thead>
-                    <tbody>
-                      {d.positions.map((p) => {
-                        const [lo, hi] = [usdAt(p.tickLower), usdAt(p.tickUpper)].sort((a, b) => a - b);
-                        const live = d.poolUsd >= lo && d.poolUsd < hi;
-                        return (
-                          <tr key={`${p.tickLower}:${p.tickUpper}`}>
-                            <td>
-                              <strong className="mono">{usd(Math.round(lo))} – {usd(Math.round(hi))}</strong>
-                              <span className="sub mono">ticks {p.tickLower} → {p.tickUpper}</span>
-                            </td>
-                            <td className="num">{bps(p.weightBps)}</td>
-                            <td>{live ? <span className="chip chip-live">In range</span> : <span className="chip chip-paused">Waiting</span>}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )}
+              <div className="panel-row">
+                <section className="panel">
+                  <div className="panel-head"><h2>Liquidity ranges</h2><span className="small muted">{d.positions.length} of {d.mandate.maxRanges}</span></div>
+                  {d.positions.length === 0 ? (
+                    <p className="muted">No positions: all capital is idle in the vault.</p>
+                  ) : (
+                    <table className="flat">
+                      <thead><tr><th>USD per ETH</th><th className="num">Weight</th><th>Fees</th></tr></thead>
+                      <tbody>
+                        {d.positions.map((p) => {
+                          const [lo, hi] = [usdAt(p.tickLower), usdAt(p.tickUpper)].sort((a, b) => a - b);
+                          const live = d.poolUsd >= lo && d.poolUsd < hi;
+                          return (
+                            <tr key={`${p.tickLower}:${p.tickUpper}`}>
+                              <td className="mono">{usd(Math.round(lo))} – {usd(Math.round(hi))}</td>
+                              <td className="num">{bps(p.weightBps)}</td>
+                              <td>{live ? <span className="chip chip-live">In range</span> : <span className="chip chip-paused">Waiting</span>}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </section>
+                <section className="panel">
+                  <div className="panel-head"><h2>Prices</h2></div>
+                  <dl className="prices">
+                    <div><dt className="label">Chainlink</dt><dd className="display">{d.oracleUsd === null ? "Stale" : usd(Math.round(d.oracleUsd))}</dd></div>
+                    <div><dt className="label">Uniswap pool</dt><dd className="display">{usd(Math.round(d.poolUsd))}</dd></div>
+                  </dl>
+                  <p className="small muted">
+                    {d.oracleUsd === null
+                      ? "The oracle is too old: deposits and moves pause, withdrawals don't."
+                      : bandOk
+                        ? `Within the ${bps(d.mandate.oracleBandBps)} band, so deposits and moves can run.`
+                        : `Outside the ${bps(d.mandate.oracleBandBps)} band, so deposits and moves pause. Anyone can move the pool back from the deposit card.`}
+                  </p>
+                </section>
               </div>
-              <div className="stats">
-                <Stat
-                  num={d.oracleUsd === null ? "Stale" : usd(d.oracleUsd)}
-                  text={d.oracleUsd === null ? "oracle too old: deposits and moves pause, withdrawals don't" : `oracle price, ${meta.feed}`}
-                />
-                <Stat num={usd(d.poolUsd)} text="pool price on Uniswap" />
-                {d.oracleUsd !== null && (
-                  <div style={{ gridColumn: "1 / -1" }}>
-                    <span className={bandOk ? "chip chip-live" : "chip chip-paused"}>
-                      {bandOk ? "Within" : "Outside"} the {bps(d.mandate.oracleBandBps)} band: {bandOk ? "moves allowed" : "moves paused"}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-          </section>
 
-          <section className="section" id="rules">
-            <div className="section-head">
-              <h2 className="display">The rules this curator signed</h2>
-              <p className="lede">The hook checks every move against these terms. The curator can't break them, only propose new ones with notice.</p>
-            </div>
-            <div className="terms">
-              {TERMS.map((t) => (
-                <div key={t.key} className="term">
-                  <span className="label">{t.label}</span>
-                  <b>{t.fmt(d.mandate[t.key])}</b>
-                  <span>{t.hint}</span>
+              <section className="panel">
+                <div className="tabs" role="tablist" aria-label="Vault details">
+                  {([["rules", "Rules"], ["history", `History (${d.recordCount})`], ["curator", "Curator console"]] as const).map(([k, label]) => (
+                    <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : undefined} onClick={() => setTab(k)}>{label}</button>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="section" id="curator">
-            <div className="section-head">
-              <h2 className="display">Curator console</h2>
-              <p className="lede">Try any ranges and watch every rule check live against this mandate. Only the curator can sign the move; anyone can run it or score the epoch.</p>
-            </div>
-            <Console vault={address} d={d} fee={meta.fee} tickSpacing={meta.tickSpacing} bandOk={bandOk} onDone={load} />
-          </section>
-
-          {d.records.length > 0 && (
-            <section className="section" id="history">
-              <div className="section-head">
-                <h2 className="display">Track record</h2>
-                <p className="lede">Every closed epoch, newest first, exactly as the contract recorded it.</p>
-              </div>
-              <div className="scroll">
-                <table>
-                  <thead>
-                    <tr><th>Epoch</th><th>Closed</th><th className="num">That epoch</th><th className="num">Score so far</th><th className="num">Curator fee</th><th className="num">Turnover</th><th></th></tr>
-                  </thead>
-                  <tbody>
-                    {[...d.records].reverse().map((r) => (
-                      <tr key={String(r.epoch)}>
-                        <td className="mono">{String(r.epoch).padStart(3, "0")}</td>
-                        <td className="small">{new Date(Number(r.closedAt) * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td>
-                        <td className={`num ${r.ratio >= 10n ** 18n ? "up" : "down"}`}>{vsHold(r.ratio)}</td>
-                        <td className="num">{vsHold(r.index)}</td>
-                        <td className="num">{r.feeShares === 0n ? "–" : `$${(Number((r.feeShares * r.navPerShare) / 10n ** 18n) / 1e6).toFixed(4)}`}</td>
-                        <td className="num">{bps(r.turnoverBps)}</td>
-                        <td>{r.breached && <span className="chip chip-breach">Breach</span>}</td>
-                      </tr>
+                <div className="tab-body">
+                  {tab === "rules" && (
+                    <>
+                      <p className="small muted">The hook checks every move against these terms. The curator can't break them, only propose new ones with notice.</p>
+                      <div className="terms">
+                        {TERMS.map((t) => (
+                          <div key={t.key} className="term">
+                            <span className="label">{t.label}</span>
+                            <b>{t.fmt(d.mandate[t.key])}</b>
+                            <span>{t.hint}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                  {tab === "history" &&
+                    (d.records.length === 0 ? (
+                      <p className="muted">No epoch has closed yet.</p>
+                    ) : (
+                      <div className="scroll">
+                        <table className="flat">
+                          <thead>
+                            <tr><th>Epoch</th><th>Closed</th><th className="num">That epoch</th><th className="num">Score so far</th><th className="num">Curator fee</th><th className="num">Turnover</th><th></th></tr>
+                          </thead>
+                          <tbody>
+                            {[...d.records].reverse().map((r) => (
+                              <tr key={String(r.epoch)}>
+                                <td className="mono">{String(r.epoch).padStart(3, "0")}</td>
+                                <td className="small">{new Date(Number(r.closedAt) * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td>
+                                <td className={`num ${r.ratio >= 10n ** 18n ? "up" : "down"}`}>{vsHold(r.ratio)}</td>
+                                <td className="num">{vsHold(r.index)}</td>
+                                <td className="num">{r.feeShares === 0n ? "–" : `$${(Number((r.feeShares * r.navPerShare) / 10n ** 18n) / 1e6).toFixed(4)}`}</td>
+                                <td className="num">{bps(r.turnoverBps)}</td>
+                                <td>{r.breached && <span className="chip chip-breach">Breach</span>}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+                  {tab === "curator" && (
+                    <>
+                      <p className="small muted">Try any ranges and watch every rule check live. Only the curator can sign a move; anyone can run a queued move or score the epoch.</p>
+                      <Console vault={address} d={d} fee={meta.fee} tickSpacing={meta.tickSpacing} bandOk={bandOk} onDone={load} />
+                    </>
+                  )}
+                </div>
+              </section>
+            </>
           )}
-        </>
-      )}
-      <div style={{ height: "var(--s10)" }} />
+        </div>
+
+        <aside className="dash-aside" id="act">
+          {d ? <Act vault={address} d={d} fee={meta.fee} tickSpacing={meta.tickSpacing} onDone={load} /> : <div className="card act"><span className="label">Reading the vault…</span></div>}
+          <p className="small muted aside-note">Withdraw any time: your exact share of every position, in both tokens. No lockup, no fee, no permission.</p>
+        </aside>
+      </div>
     </div>
   );
 }
