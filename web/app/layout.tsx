@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Archivo, IBM_Plex_Mono } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import { Logo } from "@/components/Art";
 import { Connect } from "@/components/Connect";
@@ -7,8 +7,8 @@ import { Nav } from "@/components/Nav";
 import { EXPLORER, HOOK } from "@/lib/chain";
 import "./globals.css";
 
-const archivo = Archivo({ subsets: ["latin"], axes: ["wdth"], variable: "--font-sans" });
-const plexMono = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-mono" });
+const geist = Geist({ subsets: ["latin"], variable: "--font-sans" });
+const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
 const REPO = "https://github.com/nainasachdev10/bridle";
 
@@ -19,16 +19,18 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${archivo.variable} ${plexMono.variable}`}>
+    <html lang="en" className={`${geist.variable} ${geistMono.variable}`}>
       <body>
-        <div className="wrap top-bar">
-          <header className="top">
-            <Link href="/" className="brand" aria-label="Bridle home">
-              <Logo height={34} />
-            </Link>
-            <Nav />
-            <Connect />
-          </header>
+        <div className="top-bar">
+          <div className="wrap">
+            <header className="top">
+              <Link href="/" className="brand" aria-label="Bridle home">
+                <Logo height={34} />
+              </Link>
+              <Nav />
+              <Connect />
+            </header>
+          </div>
         </div>
         <main>{children}</main>
         <footer className="foot">
