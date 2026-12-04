@@ -13,6 +13,39 @@ if they fall too far behind, and depositors can **always withdraw in kind**: no 
 - Chain: Unichain Sepolia (1301), [addresses below](#deployed-on-unichain-sepolia), all source-verified on Blockscout
 - Built for UHI11, the Uniswap Hook Incubator hookathon
 
+> **The idea in one line.** A traditional fund separates who decides, who holds the money and who checks the
+> results. On-chain liquidity managers merged all three into one key. Bridle splits them back apart inside the pool:
+> the curator decides, the vault holds, and the hook checks every move and scores every epoch.
+
+## For judges: see it work in two minutes
+
+Everything below is on Unichain Sepolia and can be checked on Blockscout.
+
+1. **Open the [live site](https://bridle-uhi.vercel.app)**, click **Vaults**. Each vault is a dashboard: score against
+   holding, every closed epoch, the curator's signed rules, and the current ranges.
+2. **Deposit and withdraw yourself** (any wallet on Unichain Sepolia): the card mints free test tokens, deposits,
+   and withdraws your exact share. If the pool has drifted from Chainlink, one button moves it back first.
+3. **The proof, as transactions:**
+
+| What happened | Transaction |
+|---|---|
+| A curator's queued move ran **inside an ordinary trader's swap**: the hook's `Rebalanced` event is in the trader's transaction (489,905 gas) | [`0x6b21…1587`](https://unichain-sepolia.blockscout.com/tx/0x6b213111657b2f498caa52b5e61b29d12e2b6af3c37677a2a7e49334ec181587) |
+| **Claude, as the Agent vault's curator**, proposed ranges, passed the mandate gate, and its key signed and queued them | [`0x0a35…c942`](https://unichain-sepolia.blockscout.com/tx/0x0a359b1487ca188120116cb394fac2ab26bb92d440ccb7e2415fac463c48c942) |
+| Steady's score crossed its high-water mark and the curator was **paid a performance fee only on the new high** | [`0x956c…467c`](https://unichain-sepolia.blockscout.com/tx/0x956c85f74dcd93613e2e5149fe9d48a4e7e4819c24d738f39a5501fb13e2467c) |
+
+4. **Run the checks:** `cd contracts && forge test`: 223 tests, including 5 invariants (4,096 random calls, 0 reverts)
+   and fuzzing of the mandate checks against a simple reference implementation ([`MandateLibRef.t.sol`](contracts/test/fuzz/MandateLibRef.t.sol)).
+
+## Who it's for
+
+- **Curators and LP managers** who are good at range management but have no way to prove it. Bridle gives them a
+  public, per-epoch track record against holding, and lets them raise capital without asking anyone to trust them.
+- **Depositors** who want active liquidity without handing over a key. They can read the rules before depositing,
+  see every move checked, and leave at any time, including during a rule change.
+- **Agent builders.** An AI curator is the extreme case of "a manager you can't fully trust". Bridle's Agent vault
+  shows the pattern: the model proposes, the mandate decides, and a bad answer simply never reaches the pool.
+- **Protocols and DAOs** that want to outsource treasury liquidity management under terms they set and can audit.
+
 ## Why
 
 Active LP management works: concentrated ranges earn more than full-range ones, if someone keeps them in the right
