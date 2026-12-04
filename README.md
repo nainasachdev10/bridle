@@ -8,6 +8,10 @@ may trade per epoch, how fast they may move. The hook checks every move against 
 **scored against simply holding** the same tokens, the curator earns a fee **only on new highs**, their **bond burns**
 if they fall too far behind, and depositors can **always withdraw in kind**: no lockup, no exit fee, no permission.
 
+**At a glance:** a working v4 hook live on Unichain Sepolia · 3 vaults with real, scored track records · moves
+that run inside traders' swaps · an AI curator that cannot break its rules · 223 tests, 5 invariants, 99% line
+coverage · every contract source-verified · a site where anyone can get test tokens, deposit and withdraw in a few clicks.
+
 - Live site: **https://bridle-uhi.vercel.app** (leaderboard, vault dashboards, deposit/withdraw, curator console)
 - Demo video (under 5 min): **VIDEO_LINK**
 - Chain: Unichain Sepolia (1301), [addresses below](#deployed-on-unichain-sepolia), all source-verified on Blockscout
