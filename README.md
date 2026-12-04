@@ -1,25 +1,72 @@
 # Bridle
 
-**Let a curator run your Uniswap liquidity without handing over the keys.**
+### Let a curator run your Uniswap liquidity without handing over the keys.
 
-Bridle is a Uniswap v4 hook for curated liquidity. A curator manages a vault's LP positions, but only inside a
-**mandate** they signed: how far from the Chainlink price their ranges may sit, how wide they must be, how much they
-may trade per epoch, how fast they may move. The hook checks every move against it. Every epoch the vault is
-**scored against simply holding** the same tokens, the curator earns a fee **only on new highs**, their **bond burns**
-if they fall too far behind, and depositors can **always withdraw in kind**: no lockup, no exit fee, no permission.
+[![Live site](https://img.shields.io/badge/live-bridle--uhi.vercel.app-1f3ccf)](https://bridle-uhi.vercel.app)
+[![Demo video](https://img.shields.io/badge/demo-video-e5432c)](https://drive.google.com/file/d/1wxoRG1d9DyPeYUHyZeaI51bRpsYdval2/view)
+![Tests](https://img.shields.io/badge/tests-223%20passing-161616)
+![Invariants](https://img.shields.io/badge/invariants-5-161616)
+![Coverage](https://img.shields.io/badge/line%20coverage-99%25-161616)
+![Network](https://img.shields.io/badge/Unichain%20Sepolia-verified-1f3ccf)
+![Uniswap v4](https://img.shields.io/badge/Uniswap-v4%20hook-ff007a)
+![Chainlink](https://img.shields.io/badge/Chainlink-ETH%2FUSD-375bd2)
 
-**At a glance:** a working v4 hook live on Unichain Sepolia · 3 vaults with real, scored track records · moves
-that run inside traders' swaps · an AI curator that cannot break its rules · 223 tests, 5 invariants, 99% line
-coverage · every contract source-verified · a site where anyone can get test tokens, deposit and withdraw in a few clicks.
+> A fund keeps three jobs apart: **who decides**, **who holds the money**, and **who checks the results**.
+> On-chain liquidity managers merged all three into one key.
+> **Bridle splits them back apart, inside the pool.**
 
-- Live site: **https://bridle-uhi.vercel.app** (leaderboard, vault dashboards, deposit/withdraw, curator console)
-- Demo video (under 5 min): **VIDEO_LINK**
-- Chain: Unichain Sepolia (1301), [addresses below](#deployed-on-unichain-sepolia), all source-verified on Blockscout
-- Built for UHI11, the Uniswap Hook Incubator hookathon
+```mermaid
+flowchart LR
+    C["Curator<br/><b>decides</b><br/>signs an EIP-712 intent"] -->|intent| H
+    D["Depositors"] -->|deposit / withdraw in kind| V["BridleVault<br/><b>holds</b><br/>shares, bond, fee"]
+    V <-->|only caller| H["BridleHook<br/><b>checks</b><br/>mandate · oracle band · score"]
+    T["Any trader's swap"] -->|beforeSwap runs the queued move| H
+    O["Chainlink ETH/USD"] --> H
+    H --> P["Uniswap v4 pool"]
+```
 
-> **The idea in one line.** A traditional fund separates who decides, who holds the money and who checks the
-> results. On-chain liquidity managers merged all three into one key. Bridle splits them back apart inside the pool:
-> the curator decides, the vault holds, and the hook checks every move and scores every epoch.
+## The problem
+
+Concentrated liquidity earns more than full-range liquidity, but only if someone keeps the ranges in the right place.
+So depositors hand their position to a manager. From that moment one key **decides** what to do, **holds** the money
+while doing it, and **reports** how well it went. The depositor can't read the rules, can't check them, and has no
+remedy when the manager does badly, except to leave, often after the damage.
+
+## What Bridle does
+
+A curator runs a vault's Uniswap v4 positions, but only inside a **mandate** they signed: how far from the Chainlink
+price ranges may sit, how wide they must be, how much may move per epoch, how fast. The hook enforces it, the
+vault keeps score, and the curator has money at stake.
+
+| | Today | With Bridle |
+|---|---|---|
+| **Decides** | Manager can do anything with the position | Only signed intents the hook checks against the mandate |
+| **Holds** | Manager's contract, manager's rules | The hook owns the positions; withdrawals never need permission |
+| **Checks** | The manager reports their own performance | Every epoch scored on chain against **simply holding** the same tokens |
+| **Gets paid** | Fees on any gain, even a recovery | Fee **only above the index high-water mark**, capped at 20% forever |
+| **Fails** | Costs the manager nothing | **Bond burned into depositors' shares**, vault stops in safe mode |
+| **Disappears** | Funds sit in stale ranges | **Liveness rule** stops the vault and pulls liquidity to idle |
+| **Changes the rules** | Whenever they like | Only after a delay you can exit in; protective terms can only tighten |
+
+**Three things nobody asked for, that make it work:** moves run **inside other people's swaps** (no keeper bot),
+the curator can be **an AI that cannot break its rules** (Claude proposes, code decides), and every claim is a
+**transaction you can click**.
+
+| | |
+|---|---|
+| Hook permissions | **3** (`beforeInitialize`, `beforeAddLiquidity`, `beforeSwap`) |
+| Keeper bot for moves | **None needed**: queued moves ride on traders' swaps; `executeQueued` and `closeEpoch` are open to anyone |
+| Tests | **223**, incl. **5 invariants** (4,096 random calls, 0 reverts) and fuzzing against a reference |
+| Line coverage | **99%** of `src/` |
+| Live vaults | **3** on Unichain Sepolia, with scored track records |
+| A move inside a trader's swap | **489,905 gas**, swap and rebalance together |
+
+**Links:** [Live site](https://bridle-uhi.vercel.app) · [Demo video](https://drive.google.com/file/d/1wxoRG1d9DyPeYUHyZeaI51bRpsYdval2/view) ·
+[Contracts on Blockscout](#deployed-on-unichain-sepolia) · Built for **UHI11**, the Uniswap Hook Incubator hookathon
+
+**Contents:** [For judges](#for-judges-see-it-work-in-two-minutes) · [Who it's for](#who-its-for) ·
+[Prior art](#prior-art-erc-8192) · [How it works](#how-it-works) · [Integrations](#integrations-with-fileline) ·
+[Tests](#tests) · [Gas](#gas) · [Deployments](#deployed-on-unichain-sepolia) · [Run it](#run-it) · [Limits](#limits)
 
 ## For judges: see it work in two minutes
 
@@ -50,25 +97,7 @@ Everything below is on Unichain Sepolia and can be checked on Blockscout.
   shows the pattern: the model proposes, the mandate decides, and a bad answer simply never reaches the pool.
 - **Protocols and DAOs** that want to outsource treasury liquidity management under terms they set and can audit.
 
-## Why
-
-Active LP management works: concentrated ranges earn more than full-range ones, if someone keeps them in the right
-place. Today that means giving a manager your position, or trusting an off-chain promise about what they'll do with
-it. The depositor can't see the rules, can't check them, and has no remedy when the manager does badly.
-
-Bridle makes the rules part of the pool:
-
-| The problem | What Bridle does |
-|---|---|
-| A manager can do anything with the position | Moves are EIP-712 intents checked against the signed mandate by the hook itself |
-| A manager can move at a manipulated price | Every move and deposit needs the pool within a band of a fresh Chainlink price |
-| "Performance" is whatever the manager says | Each epoch's NAV is compared with holding, valued at the oracle; the index is on chain |
-| Fees on any gain, even a recovery | Fee only above the index high-water mark, capped at 20% forever |
-| Bad management costs the manager nothing | The curator's bond burns on a drawdown breach and the vault stops in safe mode |
-| Terms change under you | Amendments wait a delay you can exit in; terms that protect you can only tighten |
-| Exits can be paused | Withdrawals are in kind, pro rata, and work with the curator gone, the oracle stale or safe mode on |
-
-### Prior art: ERC-8192
+## Prior art: ERC-8192
 
 ERC-8192 ("Mandate Pattern") gives ERC-4626 vaults a machine-readable mandate for their manager. Bridle takes the
 same idea to Uniswap v4 liquidity and makes it enforceable at the pool:
@@ -219,8 +248,13 @@ Uses Uniswap v4 PoolManager `0x00b036b58a818b1bc34d502d3fe730db729e62ac` and Cha
 `npm run demo trade` sends real round-trip swaps through a pool: Steady's ranges earned those fees, its score went
 above holding, and its curator was paid the first performance fee (epoch 2563 on the vault's track record). Vaults
 whose pool saw no trades sit slightly below holding, which is the honest result, not a bug.
-The Reckless vault prices with a DemoFeed so the breach can be shown on camera; the other two use the real feed. The DemoFeed counts as stale an hour after its last update, so the Reckless page can read "Stale"
-(deposits pause, withdrawals still work) until `npm run demo feed` sets it again.
+The Reckless vault prices with a DemoFeed so a price crash can be staged; the other two use the real feed.
+**Reckless is now in safe mode, by the liveness rule**: its curator made no move for more than 12 epochs, so the
+next epoch close froze the vault and pulled every position back to idle (`BridleVault.sol:306-314`). It takes no
+new deposits, and withdrawals still work, as the depositor's withdrawal right after the stop shows. A staged 20% drop
+cost Reckless only 1.66% against holding, below its 5% breach line, so the
+bond was not burned on chain. The breach path (bond burned into depositors' shares, safe mode, holders' claim per
+share rising) is covered by `test/unit/SafeMode.t.sol` and invariant 5.
 
 ## Run it
 
@@ -249,7 +283,7 @@ npm test                          # gate + keystore self-checks, no network
 npm run demo status               # every vault's state, no keys
 npm run demo all                  # refresh demo price, realign pools, seed deposits, lock bonds, first moves
 npm run agent -- --rounds 8       # Claude curates the Agent vault for 8 epochs and closes every vault's epochs
-npm run demo breach               # Reckless: price -20%, epoch closes, bond burns, safe mode, depositor still exits
+npm run demo breach               # Reckless: price -20%, epoch closes; breach (bond burns) or safe mode; depositor still exits
 ```
 
 ## Limits
