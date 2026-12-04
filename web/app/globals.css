@@ -555,3 +555,13 @@ html { scroll-padding-top: 88px; }
 .file-body { padding: var(--s5); }
 .file-body h3.display { font-size: 24px; }
 @media (max-width: 960px) { .filed { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------------------------------------------------------------- wallet menu */
+.wallet-menu { position: relative; }
+.wallet-menu summary { list-style: none; cursor: pointer; }
+.wallet-menu summary::-webkit-details-marker { display: none; }
+.wallet-menu summary::after { content: "▾"; font-size: 11px; margin-left: 2px; }
+.wallet-menu .menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 200px; display: grid; background: var(--paper-hi); border: 1.5px solid var(--ink); box-shadow: 4px 4px 0 var(--ink); z-index: 40; }
+.wallet-menu .menu > * { text-align: left; padding: 10px var(--s4); font: 600 14px var(--sans); background: none; border: 0; color: var(--ink); text-decoration: none; cursor: pointer; }
+.wallet-menu .menu > * + * { border-top: 1px solid var(--ink-30); }
+.wallet-menu .menu > *:hover { background: var(--paper); color: var(--cobalt); }

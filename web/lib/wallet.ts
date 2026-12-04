@@ -39,6 +39,7 @@ function watch(eth: Eip1193) {
   watching = true;
   eth.on?.("accountsChanged", (a: string[]) => {
     if (!a[0]) remember(false); // disconnected in the wallet: don't restore on the next visit
+    if (a[0] && !remembered()) return; // disconnected here: ignore account switches until Connect is clicked again
     set({ account: (a[0] as Address) ?? null });
   });
   eth.on?.("chainChanged", (c: string) => set({ chainId: Number(c) }));
@@ -70,6 +71,13 @@ export async function connect() {
   if (!window.ethereum) throw new Error("No browser wallet found. Install MetaMask or Rabby, then reload.");
   await read(window.ethereum, "eth_requestAccounts");
   remember(true);
+}
+
+/** Forget the connection here, and ask the wallet to drop this site's permission (MetaMask supports it; others ignore it). */
+export async function disconnect() {
+  remember(false);
+  set({ account: null });
+  await window.ethereum?.request({ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] }).catch(() => {});
 }
 
 /** Current wallet state. Restores a connection only if this browser connected here before: nothing pops up on load. */

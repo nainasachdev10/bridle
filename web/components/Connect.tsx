@@ -1,13 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import { EXPLORER } from "@/lib/chain";
 import { short } from "@/lib/format";
-import { connect, reason, useWallet, walletClient } from "@/lib/wallet";
+import { connect, disconnect, reason, useWallet, walletClient } from "@/lib/wallet";
 
-/** Header wallet button: connect, then switch network if needed, then show the address. */
+/** Header wallet button: connect, then switch network if needed, then the address with a small menu. */
 export function Connect() {
   const { account, wrongChain } = useWallet();
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const run = (f: () => Promise<unknown>) => () => f().then(() => setError(null), (e) => setError(reason(e)));
 
   if (!account)
@@ -22,5 +24,18 @@ export function Connect() {
         Switch to Unichain Sepolia
       </button>
     );
-  return <span className="wallet-chip mono">{short(account)}</span>;
+  // <details> gives a keyboard-accessible dropdown without extra state; each item closes it
+  const close = (e: React.MouseEvent) => e.currentTarget.closest("details")?.removeAttribute("open");
+  return (
+    <details className="wallet-menu">
+      <summary className="wallet-chip mono" aria-label="Wallet menu">{short(account)}</summary>
+      <div className="menu" role="menu">
+        <button role="menuitem" onClick={(e) => { navigator.clipboard?.writeText(account).then(() => setCopied(true)); setTimeout(() => setCopied(false), 1500); close(e); }}>
+          {copied ? "Copied" : "Copy address"}
+        </button>
+        <a role="menuitem" href={`${EXPLORER}/address/${account}`} target="_blank" rel="noreferrer" onClick={close}>View on explorer ↗</a>
+        <button role="menuitem" onClick={(e) => { close(e); void disconnect(); }}>Disconnect</button>
+      </div>
+    </details>
+  );
 }
