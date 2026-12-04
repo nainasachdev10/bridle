@@ -97,9 +97,7 @@ export const lastTx = () => last;
 export async function send<const abi extends Abi, fn extends ContractFunctionName<abi, "nonpayable">>(tx: Write<abi, fn>) {
   const w = await walletClient();
   // viem's generics don't survive the spread; the shape is checked by Write above
-  // the public RPC is load-balanced: a node a block behind can miss the approve we just waited for, so retry once
-  const sim = () => client.simulateContract({ ...tx, account: state.account! } as never);
-  const { request, result } = await sim().catch(() => new Promise((r) => setTimeout(r, 3000)).then(sim));
+  const { request, result } = await simulateRetry(tx);
   const hash = await w.writeContract(request);
   last = hash;
   const receipt = await client.waitForTransactionReceipt({ hash });
@@ -109,8 +107,13 @@ export async function send<const abi extends Abi, fn extends ContractFunctionNam
 
 /** Simulate only: what a call would return right now, or why it would revert. */
 export async function simulate<const abi extends Abi, fn extends ContractFunctionName<abi, "nonpayable">>(tx: Write<abi, fn>) {
-  const { result } = await client.simulateContract({ ...tx, account: state.account! } as never);
-  return result as unknown;
+  return (await simulateRetry(tx)).result as unknown;
+}
+
+/** The public RPC is load-balanced: a node a block behind can miss the approve we just waited for, so retry once. */
+function simulateRetry(tx: object) {
+  const sim = () => client.simulateContract({ ...tx, account: state.account! } as never);
+  return sim().catch(() => new Promise((r) => setTimeout(r, 3000)).then(sim));
 }
 
 const PLAIN: Record<string, string> = {
