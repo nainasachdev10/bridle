@@ -2,16 +2,41 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 
-/** Top navigation; the current section gets a vermilion knot above it. */
+const LINKS = [
+  ["scoring", "Scoring"],
+  ["vaults", "Vaults"],
+  ["how", "How it works"],
+] as const;
+
+/** Top navigation. On the home page the link of the section in view is marked; on a vault page, "Vaults". */
 export function Nav() {
   const path = usePathname();
-  const inVaults = path === "/" || path?.startsWith("/vault");
+  const home = path === "/";
+  const [inView, setInView] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!home) return setInView(null);
+    const io = new IntersectionObserver(
+      (es) => es.forEach((e) => e.isIntersecting && setInView(e.target.id)),
+      { rootMargin: "-40% 0px -55% 0px" }, // the section crossing the middle of the screen
+    );
+    LINKS.forEach(([id]) => {
+      const el = document.getElementById(id);
+      if (el) io.observe(el);
+    });
+    return () => io.disconnect();
+  }, [home]);
+
+  const active = (id: string) => (home ? inView === id : id === "vaults" && path?.startsWith("/vault"));
   return (
     <nav className="nav" aria-label="Main">
-      <Link href="/#vaults" className={inVaults ? "active" : undefined}>Vaults</Link>
-      <Link href="/#how">How it works</Link>
-      <Link href="/#scoring">Scoring</Link>
+      {LINKS.map(([id, label]) => (
+        <Link key={id} href={`/#${id}`} className={active(id) ? "active" : undefined} aria-current={active(id) ? "true" : undefined}>
+          {label}
+        </Link>
+      ))}
     </nav>
   );
 }
