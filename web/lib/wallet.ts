@@ -37,53 +37,51 @@ let watching = false;
 function watch(eth: Eip1193) {
   if (watching) return;
   watching = true;
-  eth.on?.("accountsChanged", (a: string[]) => {
-    if (!a[0]) remember(false); // disconnected in the wallet: don't restore on the next visit
-    if (a[0] && !remembered()) return; // disconnected here: ignore account switches until Connect is clicked again
-    set({ account: (a[0] as Address) ?? null });
-  });
-  eth.on?.("chainChanged", (c: string) => set({ chainId: Number(c) }));
+  // only follow the wallet while connected here: after Disconnect, account switches in the wallet change nothing
+  eth.on?.("accountsChanged", (a: string[]) => saved() && save({ account: (a[0] as Address) ?? null }));
+  eth.on?.("chainChanged", (c: string) => saved() && save({ chainId: Number(c) }));
 }
 
-async function read(eth: Eip1193, method: "eth_accounts" | "eth_requestAccounts") {
-  watch(eth);
-  const [account] = (await eth.request({ method })) as Address[];
-  set({ account: account ?? null, chainId: Number(await eth.request({ method: "eth_chainId" })) });
-}
-
-// Some wallets (Brave's, a locked MetaMask) pop up even for eth_accounts, so only restore after a real connect.
-const KEY = "bridle:connected";
-function remember(on: boolean) {
+// Some wallets (Brave's, a locked MetaMask) pop up for ANY request, even the silent eth_accounts. So a page load never
+// asks the wallet: the address and network from the last Connect are kept here, and the wallet is only called on a click.
+const KEY = "bridle:wallet";
+function saved(): State | null {
   try {
-    if (on) localStorage.setItem(KEY, "1");
+    return JSON.parse(localStorage.getItem(KEY) ?? "null");
+  } catch {
+    return null;
+  }
+}
+function save(s: Partial<State>) {
+  set(s);
+  try {
+    if (state.account) localStorage.setItem(KEY, JSON.stringify(state));
     else localStorage.removeItem(KEY);
   } catch {}
 }
-const remembered = () => {
-  try {
-    return localStorage.getItem(KEY) === "1";
-  } catch {
-    return false;
-  }
-};
 
 export async function connect() {
-  if (!window.ethereum) throw new Error("No browser wallet found. Install MetaMask or Rabby, then reload.");
-  await read(window.ethereum, "eth_requestAccounts");
-  remember(true);
+  const eth = window.ethereum;
+  if (!eth) throw new Error("No browser wallet found. Install MetaMask or Rabby, then reload.");
+  watch(eth);
+  const [account] = (await eth.request({ method: "eth_requestAccounts" })) as Address[];
+  save({ account: account ?? null, chainId: Number(await eth.request({ method: "eth_chainId" })) });
+  checked = true;
 }
 
 /** Forget the connection here, and ask the wallet to drop this site's permission (MetaMask supports it; others ignore it). */
 export async function disconnect() {
-  remember(false);
-  set({ account: null });
+  save({ account: null, chainId: null });
   await window.ethereum?.request({ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] }).catch(() => {});
 }
 
-/** Current wallet state. Restores a connection only if this browser connected here before: nothing pops up on load. */
+/** Current wallet state, restored from the last Connect without calling the wallet (so nothing pops up on load). */
 export function useWallet() {
   useEffect(() => {
-    if (window.ethereum && remembered()) read(window.ethereum, "eth_accounts").catch(() => {});
+    const s = saved();
+    if (!s?.account || state.account) return;
+    set(s);
+    if (window.ethereum) watch(window.ethereum);
   }, []);
   const s = useSyncExternalStore(
     (f) => (subs.add(f), () => subs.delete(f)),
@@ -94,8 +92,17 @@ export function useWallet() {
 }
 
 /** A wallet client on Unichain Sepolia, switching (or adding) the network first if needed. */
+let checked = false;
 export async function walletClient() {
   if (!window.ethereum || !state.account) throw new Error("Connect a wallet first.");
+  if (!checked) {
+    // first transaction after a restore: confirm the account with the wallet now that the user clicked (silent if still
+    // connected; unlocks or reconnects if not), so we never sign as an address the wallet no longer holds
+    const [a] = (await window.ethereum.request({ method: "eth_requestAccounts" })) as Address[];
+    save({ account: a ?? null, chainId: Number(await window.ethereum.request({ method: "eth_chainId" })) });
+    if (!state.account) throw new Error("Connect a wallet first.");
+    checked = true;
+  }
   const w = createWalletClient({ account: state.account, chain: unichainSepolia, transport: custom(window.ethereum) });
   if (state.chainId !== unichainSepolia.id) {
     try {
@@ -105,7 +112,7 @@ export async function walletClient() {
       if (!(e instanceof BaseError && e.walk((x) => (x as { code?: number }).code === 4902))) throw e;
       await w.addChain({ chain: unichainSepolia });
     }
-    set({ chainId: unichainSepolia.id });
+    save({ chainId: unichainSepolia.id });
   }
   return w;
 }
